@@ -3,6 +3,8 @@ using CURE.Application.Engagement;
 using CURE.Domain.Engagement;
 using CURE.Domain.Shared;
 using Dapper;
+using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace CURE.Infrastructure.Persistence;
 
@@ -27,13 +29,21 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
         Guid tenantId,
         Guid actorId,
         string requestId,
+        string idempotencyKey,
         LogActivityCommand command,
         CancellationToken ct)
     {
-        await using var conn = await connectionFactory.OpenAppAsync(tenantId, ct);
+        await using var conn = await connectionFactory.OpenForTenantAsync(tenantId, ct);
         await using var tx   = await conn.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
 
-        // Idempotency guard — same requestId returns the already-persisted row.
+        var payloadHash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(command)));
+        await conn.ExecuteAsync(new CommandDefinition(
+            "SELECT pg_advisory_xact_lock(hashtextextended(@LockKey, 0));",
+            new { LockKey = $"{tenantId:N}:{idempotencyKey}" },
+            transaction: tx,
+            cancellationToken: ct));
+
+        // The lock makes lookup-then-insert safe for concurrent retries with the same key.
         var existing = await conn.QuerySingleOrDefaultAsync<ActivityDto>(
             new CommandDefinition(
                 """
@@ -48,14 +58,27 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
                        a.created_at AS CreatedAt, a.updated_at AS UpdatedAt,
                        a.version AS Version
                 FROM activities a
-                WHERE a.tenant_id = @TenantId AND a.idempotency_key = @RequestId
+                WHERE a.tenant_id = @TenantId AND a.idempotency_key = @IdempotencyKey
                 LIMIT 1;
                 """,
-                new { TenantId = tenantId, RequestId = requestId },
+                new { TenantId = tenantId, IdempotencyKey = idempotencyKey },
                 transaction: tx, cancellationToken: ct));
 
         if (existing is not null)
         {
+            var existingHash = await conn.QuerySingleAsync<string>(
+                new CommandDefinition(
+                    "SELECT idempotency_payload_hash FROM activities WHERE tenant_id = @TenantId AND id = @ActivityId;",
+                    new { TenantId = tenantId, ActivityId = existing.Id },
+                    transaction: tx,
+                    cancellationToken: ct));
+            if (!string.Equals(existingHash, payloadHash, StringComparison.Ordinal))
+            {
+                throw new DomainException(
+                    ErrorCodes.IdempotencyKeyReused,
+                    "This idempotency key was already used with different activity details.");
+            }
+
             await tx.RollbackAsync(ct);
             return existing;
         }
@@ -78,14 +101,14 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
         const string insertSql =
             """
             INSERT INTO activities (
-                id, tenant_id, idempotency_key,
-                activity_type, status, subject, notes,
+                id, tenant_id, idempotency_key, idempotency_payload_hash,
+                type, activity_type, status, subject, description, notes, customer_id,
                 scheduled_at, duration_minutes, outcome,
                 linked_customer_id, linked_contact_id, linked_opportunity_id,
                 owner_id, created_at, created_by, updated_at, updated_by, version)
             VALUES (
-                @Id, @TenantId, @IdempotencyKey,
-                @Type, @Status, @Subject, @Notes,
+                @Id, @TenantId, @IdempotencyKey, @PayloadHash,
+                @Type, @Type, @Status, @Subject, @Notes, @Notes, @LinkedCustomerId,
                 @ScheduledAt, @DurationMinutes, NULL,
                 @LinkedCustomerId, @LinkedContactId, @LinkedOpportunityId,
                 @OwnerId, @CreatedAt, @CreatedBy, @UpdatedAt, @UpdatedBy, 1)
@@ -96,7 +119,8 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
         {
             Id                  = activity.Id,
             TenantId            = activity.TenantId,
-            IdempotencyKey      = requestId,
+            IdempotencyKey      = idempotencyKey,
+            PayloadHash         = payloadHash,
             Type                = activity.Type.ToString(),
             Status              = activity.Status.ToString(),
             Subject             = activity.Subject,
@@ -113,7 +137,7 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
             UpdatedBy           = activity.UpdatedBy,
         }, transaction: tx, cancellationToken: ct));
 
-        await AppendAuditEventAsync(conn, tx, activity.DomainEvents[0], actorId, ct);
+        await AppendAuditEventAsync(conn, tx, activity.DomainEvents[0], actorId, requestId, ct);
         await tx.CommitAsync(ct);
 
         return await FetchByIdAsync(conn, tenantId, activity.Id, null, ct);
@@ -129,7 +153,7 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
         CompleteActivityCommand command,
         CancellationToken ct)
     {
-        await using var conn = await connectionFactory.OpenAppAsync(tenantId, ct);
+        await using var conn = await connectionFactory.OpenForTenantAsync(tenantId, ct);
         await using var tx   = await conn.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
 
         var activity = await LoadAsync(conn, tx, tenantId, activityId, ct);
@@ -147,7 +171,7 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
             """
             UPDATE activities
             SET status = @Status, outcome = @Outcome, completed_at = @CompletedAt,
-                duration_minutes = @DurationMinutes, notes = @Notes,
+                duration_minutes = @DurationMinutes, description = @Notes, notes = @Notes,
                 updated_at = @UpdatedAt, updated_by = @UpdatedBy,
                 version = version + 1
             WHERE id = @Id AND tenant_id = @TenantId AND version = @Version;
@@ -172,7 +196,7 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
             throw new ConcurrencyException("Activity", activity.Version, null);
         }
 
-        await AppendAuditEventAsync(conn, tx, activity.DomainEvents[0], actorId, ct);
+        await AppendAuditEventAsync(conn, tx, activity.DomainEvents[0], actorId, requestId, ct);
         await tx.CommitAsync(ct);
 
         return await FetchByIdAsync(conn, tenantId, activityId, null, ct);
@@ -183,11 +207,12 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
     public async Task<ActivityDto> CancelActivityAsync(
         Guid tenantId,
         Guid actorId,
+        string requestId,
         Guid activityId,
         CancelActivityCommand command,
         CancellationToken ct)
     {
-        await using var conn = await connectionFactory.OpenAppAsync(tenantId, ct);
+        await using var conn = await connectionFactory.OpenForTenantAsync(tenantId, ct);
         await using var tx   = await conn.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
 
         var activity = await LoadAsync(conn, tx, tenantId, activityId, ct);
@@ -204,7 +229,7 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
         const string updateSql =
             """
             UPDATE activities
-            SET status = @Status, notes = @Notes,
+            SET status = @Status, description = @Notes, notes = @Notes,
                 updated_at = @UpdatedAt, updated_by = @UpdatedBy,
                 version = version + 1
             WHERE id = @Id AND tenant_id = @TenantId AND version = @Version;
@@ -226,7 +251,7 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
             throw new ConcurrencyException("Activity", activity.Version, null);
         }
 
-        await AppendAuditEventAsync(conn, tx, activity.DomainEvents[0], actorId, ct);
+        await AppendAuditEventAsync(conn, tx, activity.DomainEvents[0], actorId, requestId, ct);
         await tx.CommitAsync(ct);
 
         return await FetchByIdAsync(conn, tenantId, activityId, null, ct);
@@ -239,9 +264,10 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
         Guid customerId,
         int limit,
         DateTimeOffset? before,
+        Guid? beforeEntryId,
         CancellationToken ct)
     {
-        await using var conn = await connectionFactory.OpenAppAsync(tenantId, ct);
+        await using var conn = await connectionFactory.OpenForTenantAsync(tenantId, ct);
 
         const string sql =
             """
@@ -254,18 +280,23 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
                 linked_opportunity_id AS LinkedOpportunityId,
                 linked_activity_id    AS LinkedActivityId,
                 actor_id         AS ActorId,
-                occurred_at      AS OccurredAt
+                occurred_at      AS OccurredAt,
+                activity_status AS ActivityStatus
             FROM customer_timeline_view
             WHERE tenant_id   = @TenantId
               AND customer_id = @CustomerId
-              AND (@Before::timestamptz IS NULL OR occurred_at < @Before)
-            ORDER BY occurred_at DESC
+              AND (
+                    @Before::timestamptz IS NULL
+                    OR (@BeforeEntryId::uuid IS NULL AND occurred_at < @Before)
+                    OR (occurred_at, entry_id) < (@Before, @BeforeEntryId)
+                  )
+            ORDER BY occurred_at DESC, entry_id DESC
             LIMIT @Limit;
             """;
 
         var rows = (await conn.QueryAsync<TimelineEntryDto>(
             new CommandDefinition(sql,
-                new { TenantId = tenantId, CustomerId = customerId, Before = before, Limit = limit + 1 },
+                new { TenantId = tenantId, CustomerId = customerId, Before = before, BeforeEntryId = beforeEntryId, Limit = limit + 1 },
                 cancellationToken: ct))).ToList();
 
         var hasMore = rows.Count > limit;
@@ -275,7 +306,8 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
             CustomerId:    customerId,
             Entries:       entries,
             HasMore:       hasMore,
-            OldestEntryAt: entries.Count > 0 ? entries[^1].OccurredAt : null);
+            OldestEntryAt: entries.Count > 0 ? entries[^1].OccurredAt : null,
+            OldestEntryId: entries.Count > 0 ? entries[^1].EntryId : null);
     }
 
     // ── Private helpers ───────────────────────────────────────────────────────
@@ -362,30 +394,35 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
         System.Data.Common.DbTransaction tx,
         CURE.Domain.Shared.DomainEvent domainEvent,
         Guid actorId,
+        string requestId,
         CancellationToken ct)
     {
         const string sql =
             """
             INSERT INTO audit_events (
-                id, tenant_id, aggregate_type, aggregate_id, event_type,
-                customer_id, actor_id, occurred_at, payload)
+                id, tenant_id, actor_id, action, entity_type, entity_id, request_id,
+                before_state, after_state, aggregate_type, aggregate_id, event_type,
+                customer_id, occurred_at, payload)
             VALUES (
-                @Id, @TenantId, @AggregateType, @AggregateId, @EventType,
-                @CustomerId, @ActorId, @OccurredAt,
-                @Payload::jsonb);
+                @Id, @TenantId, @ActorId, @Action, @AggregateType, @AggregateId, @RequestId,
+                NULL, @Payload::jsonb, @AggregateType, @AggregateId, @EventType,
+                @CustomerId, @OccurredAt, @Payload::jsonb);
             """;
 
+        var payload = JsonSerializer.Serialize(domainEvent);
         await conn.ExecuteAsync(new CommandDefinition(sql, new
         {
             Id            = domainEvent.EventId,
             TenantId      = domainEvent.TenantId,
+            Action        = domainEvent.QualifiedName,
+            RequestId     = requestId,
             AggregateType = domainEvent.AggregateType,
             AggregateId   = domainEvent.AggregateId,
             EventType     = domainEvent.QualifiedName,
             CustomerId    = domainEvent.CustomerId,
             ActorId       = actorId,
             OccurredAt    = domainEvent.OccurredAt,
-            Payload       = System.Text.Json.JsonSerializer.Serialize(domainEvent),
+            Payload       = payload,
         }, transaction: tx, cancellationToken: ct));
     }
 }

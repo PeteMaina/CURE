@@ -16,6 +16,7 @@ public sealed class ActivityService(IActivityStore store) : IActivityService
         Guid tenantId,
         Guid actorId,
         string requestId,
+        string idempotencyKey,
         LogActivityCommand command,
         CancellationToken ct)
     {
@@ -30,7 +31,7 @@ public sealed class ActivityService(IActivityStore store) : IActivityService
             Notes   = command.Notes?.Trim(),
         };
 
-        return await store.LogActivityAsync(tenantId, actorId, requestId, normalized, ct);
+        return await store.LogActivityAsync(tenantId, actorId, requestId, idempotencyKey, normalized, ct);
     }
 
     public async Task<ActivityDto> CompleteActivityAsync(
@@ -53,19 +54,26 @@ public sealed class ActivityService(IActivityStore store) : IActivityService
     public Task<ActivityDto> CancelActivityAsync(
         Guid tenantId,
         Guid actorId,
+        string requestId,
         Guid activityId,
         CancelActivityCommand command,
         CancellationToken ct)
-        => store.CancelActivityAsync(tenantId, actorId, activityId, command, ct);
+        => store.CancelActivityAsync(tenantId, actorId, requestId, activityId, command, ct);
 
     public Task<CustomerTimelineDto> GetCustomerTimelineAsync(
         Guid tenantId,
         Guid customerId,
         int limit,
         DateTimeOffset? before,
+        Guid? beforeEntryId,
         CancellationToken ct)
     {
         limit = Math.Clamp(limit, 1, 100);
-        return store.GetCustomerTimelineAsync(tenantId, customerId, limit, before, ct);
+        if (before is null && beforeEntryId is not null)
+        {
+            throw DomainException.Validation("A timeline entry cursor requires its occurrence time.");
+        }
+
+        return store.GetCustomerTimelineAsync(tenantId, customerId, limit, before, beforeEntryId, ct);
     }
 }

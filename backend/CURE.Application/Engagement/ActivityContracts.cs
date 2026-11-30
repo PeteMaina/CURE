@@ -1,6 +1,7 @@
 namespace CURE.Application.Engagement;
 
 using CURE.Application.CoreCrm;
+using System.Text.Json.Serialization;
 
 // ── Contracts (DTOs + store interface) ────────────────────────────────────────
 
@@ -24,6 +25,7 @@ public sealed record CancelActivityCommand(
     string? Reason = null,
     int? ExpectedVersion = null);
 
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum ActivityTypeDto
 {
     Call            = 1,
@@ -69,13 +71,15 @@ public sealed record TimelineEntryDto(
     Guid? LinkedOpportunityId,
     Guid? LinkedActivityId,
     Guid ActorId,
-    DateTimeOffset OccurredAt);
+    DateTimeOffset OccurredAt,
+    string? ActivityStatus);
 
 public sealed record CustomerTimelineDto(
     Guid CustomerId,
     IReadOnlyList<TimelineEntryDto> Entries,
     bool HasMore,
-    DateTimeOffset? OldestEntryAt);
+    DateTimeOffset? OldestEntryAt,
+    Guid? OldestEntryId);
 
 public interface IActivityStore
 {
@@ -83,6 +87,7 @@ public interface IActivityStore
         Guid tenantId,
         Guid actorId,
         string requestId,
+        string idempotencyKey,
         LogActivityCommand command,
         CancellationToken ct);
 
@@ -97,6 +102,7 @@ public interface IActivityStore
     Task<ActivityDto> CancelActivityAsync(
         Guid tenantId,
         Guid actorId,
+        string requestId,
         Guid activityId,
         CancelActivityCommand command,
         CancellationToken ct);
@@ -106,6 +112,7 @@ public interface IActivityStore
         Guid customerId,
         int limit,
         DateTimeOffset? before,
+        Guid? beforeEntryId,
         CancellationToken ct);
 }
 
@@ -115,6 +122,7 @@ public interface IActivityService
         Guid tenantId,
         Guid actorId,
         string requestId,
+        string idempotencyKey,
         LogActivityCommand command,
         CancellationToken ct);
 
@@ -129,6 +137,7 @@ public interface IActivityService
     Task<ActivityDto> CancelActivityAsync(
         Guid tenantId,
         Guid actorId,
+        string requestId,
         Guid activityId,
         CancelActivityCommand command,
         CancellationToken ct);
@@ -138,5 +147,6 @@ public interface IActivityService
         Guid customerId,
         int limit,
         DateTimeOffset? before,
+        Guid? beforeEntryId,
         CancellationToken ct);
 }

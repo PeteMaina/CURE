@@ -3,6 +3,7 @@ namespace CURE.Domain.Tests.Engagement;
 using CURE.Domain.Engagement;
 using CURE.Domain.Engagement.Events;
 using CURE.Domain.Shared;
+using Xunit;
 
 /// <summary>
 /// Pure domain tests — no database, no network, no framework bootstrapping.
