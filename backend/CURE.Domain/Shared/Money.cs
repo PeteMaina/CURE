@@ -83,6 +83,10 @@ public readonly record struct Money : IComparable<Money>
 
     public static Money Of(decimal amount, string currency) => new(amount, CurrencyCode.From(currency));
 
+    public static Money Usd(decimal amount) => Of(amount, CurrencyCode.Usd);
+
+    public static Money Gbp(decimal amount) => Of(amount, CurrencyCode.Gbp);
+
     public static Money Zero(CurrencyCode currency) => new(0m, currency);
 
     public static Money NonNegative(decimal amount, CurrencyCode currency)

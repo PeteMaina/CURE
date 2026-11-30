@@ -12,7 +12,7 @@ public sealed class PostgresPipelineStore(PostgresConnectionFactory connectionFa
 {
     public async Task<PipelineSummaryDto> GetPipelineSummaryAsync(Guid tenantId, CancellationToken ct)
     {
-        await using var connection = await connectionFactory.OpenAppAsync(tenantId, ct);
+        await using var connection = await connectionFactory.OpenForTenantAsync(tenantId, ct);
 
         const string sql = """
             SELECT
@@ -41,7 +41,7 @@ public sealed class PostgresPipelineStore(PostgresConnectionFactory connectionFa
             OpportunityStage.ClosedLost.ToString(),
         };
 
-        var stageSummaries = allStages.Select(stage =>
+        List<StageAggregationDto> stageSummaries = allStages.Select(stage =>
             stageMap.TryGetValue(stage, out var existing)
                 ? existing
                 : new StageAggregationDto(stage, 0, 0m, 0m, 0)).ToList();
@@ -77,7 +77,7 @@ public sealed class PostgresPipelineStore(PostgresConnectionFactory connectionFa
         Guid opportunityId,
         CancellationToken ct)
     {
-        await using var connection = await connectionFactory.OpenAppAsync(tenantId, ct);
+        await using var connection = await connectionFactory.OpenForTenantAsync(tenantId, ct);
 
         const string sql = """
             SELECT
@@ -113,7 +113,7 @@ public sealed class PostgresPipelineStore(PostgresConnectionFactory connectionFa
         TransitionStageCommand command,
         CancellationToken ct)
     {
-        await using var connection = await connectionFactory.OpenAppAsync(tenantId, ct);
+        await using var connection = await connectionFactory.OpenForTenantAsync(tenantId, ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
 
         const string selectSql = """
@@ -156,7 +156,7 @@ public sealed class PostgresPipelineStore(PostgresConnectionFactory connectionFa
 
         Enum.TryParse<OpportunityStage>(opp.Stage, true, out var currentStage);
 
-        var amountMoney = Money.From(opp.Amount, opp.Currency);
+        var amountMoney = Money.Of(opp.Amount, opp.Currency);
         OpportunityStageGate.ValidateTransition(
             currentStage,
             targetStage,
@@ -291,7 +291,7 @@ public sealed class PostgresPipelineStore(PostgresConnectionFactory connectionFa
         ConvertLeadCommand command,
         CancellationToken ct)
     {
-        await using var connection = await connectionFactory.OpenAppAsync(tenantId, ct);
+        await using var connection = await connectionFactory.OpenForTenantAsync(tenantId, ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
 
         const string selectLeadSql = """

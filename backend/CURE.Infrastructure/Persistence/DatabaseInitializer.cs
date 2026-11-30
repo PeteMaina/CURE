@@ -99,6 +99,23 @@ public sealed class DatabaseInitializer(
                     cancellationToken: cancellationToken));
             }
 
+            var activityWorkflowApplied = await connection.QuerySingleOrDefaultAsync<int?>(
+                new Dapper.CommandDefinition(
+                    "SELECT version FROM cure_schema_migrations WHERE version = 5;",
+                    transaction: transaction,
+                    cancellationToken: cancellationToken));
+            if (activityWorkflowApplied is null)
+            {
+                await connection.ExecuteAsync(new Dapper.CommandDefinition(
+                    Schema.ActivityWorkflowSql,
+                    transaction: transaction,
+                    cancellationToken: cancellationToken));
+                await connection.ExecuteAsync(new Dapper.CommandDefinition(
+                    "INSERT INTO cure_schema_migrations (version) VALUES (5);",
+                    transaction: transaction,
+                    cancellationToken: cancellationToken));
+            }
+
             var grants = await connection.QuerySingleAsync<string>(new Dapper.CommandDefinition(
                 """
                 SELECT format(
@@ -107,13 +124,15 @@ public sealed class DatabaseInitializer(
                      REVOKE ALL PRIVILEGES ON SCHEMA public FROM %I;
                      GRANT CONNECT ON DATABASE %I TO %I;
                      GRANT USAGE ON SCHEMA public TO %I;
+                     GRANT SELECT ON customer_timeline_view TO %I;
                      GRANT SELECT ON cure_schema_migrations TO %I;
                      GRANT SELECT ON tenants TO %I;
                      GRANT SELECT ON users TO %I;
                      GRANT SELECT, INSERT, UPDATE, DELETE ON customers, organizations, contacts, leads, opportunities, activities, cases, saved_views, customer_contact_links, notification_states TO %I;
+                     GRANT SELECT, INSERT ON opportunity_stage_history TO %I;
                      GRANT SELECT, INSERT ON audit_events TO %I;
                      REVOKE UPDATE, DELETE, TRUNCATE ON audit_events FROM %I',
-                    @RoleName, @RoleName, current_database(), @RoleName, @RoleName, @RoleName, @RoleName, @RoleName, @RoleName, @RoleName, @RoleName);
+                    @RoleName, @RoleName, current_database(), @RoleName, @RoleName, @RoleName, @RoleName, @RoleName, @RoleName, @RoleName, @RoleName, @RoleName, @RoleName);
                 """,
                 new { RoleName = databaseOptions.Value.RuntimeRoleName },
                 transaction: transaction,
@@ -417,6 +436,85 @@ internal static class Schema
                 COALESCE(ae.occurred_at, ae.occurred_at, now()) AS occurred_at
             FROM audit_events ae
             WHERE ae.customer_id IS NOT NULL;
+        """;
+
+    public const string ActivityWorkflowSql = """
+        ALTER TABLE activities ADD COLUMN IF NOT EXISTS idempotency_payload_hash text NULL;
+        ALTER TABLE opportunity_stage_history DROP CONSTRAINT IF EXISTS opportunity_stage_history_opportunity_id_fkey;
+        ALTER TABLE opportunity_stage_history DROP CONSTRAINT IF EXISTS fk_opportunity_stage_history_tenant;
+        ALTER TABLE opportunity_stage_history ADD CONSTRAINT fk_opportunity_stage_history_tenant
+            FOREIGN KEY (tenant_id, opportunity_id) REFERENCES opportunities (tenant_id, id) ON DELETE CASCADE;
+        ALTER TABLE opportunity_stage_history ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE opportunity_stage_history FORCE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS tenant_isolation_stage_hist ON opportunity_stage_history;
+        DROP POLICY IF EXISTS tenant_isolation_opportunity_stage_history ON opportunity_stage_history;
+        CREATE POLICY tenant_isolation_opportunity_stage_history ON opportunity_stage_history
+            USING (tenant_id::text = current_setting('app.tenant_id', true))
+            WITH CHECK (tenant_id::text = current_setting('app.tenant_id', true));
+        ALTER TABLE activities DROP CONSTRAINT IF EXISTS fk_activities_linked_customer_tenant;
+        ALTER TABLE activities ADD CONSTRAINT fk_activities_linked_customer_tenant
+            FOREIGN KEY (tenant_id, linked_customer_id) REFERENCES customers (tenant_id, id);
+        ALTER TABLE activities DROP CONSTRAINT IF EXISTS fk_activities_linked_contact_tenant;
+        ALTER TABLE activities ADD CONSTRAINT fk_activities_linked_contact_tenant
+            FOREIGN KEY (tenant_id, linked_contact_id) REFERENCES contacts (tenant_id, id);
+        ALTER TABLE activities DROP CONSTRAINT IF EXISTS fk_activities_linked_opportunity_tenant;
+        ALTER TABLE activities ADD CONSTRAINT fk_activities_linked_opportunity_tenant
+            FOREIGN KEY (tenant_id, linked_opportunity_id) REFERENCES opportunities (tenant_id, id);
+
+        CREATE OR REPLACE VIEW customer_timeline_view WITH (security_invoker = true) AS
+            SELECT
+                a.id                       AS entry_id,
+                a.tenant_id,
+                a.linked_customer_id       AS customer_id,
+                'Activity'                 AS entry_kind,
+                COALESCE(a.activity_type, a.type) AS event_type,
+                a.subject                  AS summary,
+                COALESCE(a.outcome, a.notes) AS detail,
+                a.linked_opportunity_id,
+                a.id                       AS linked_activity_id,
+                a.owner_id                 AS actor_id,
+                a.created_at               AS occurred_at,
+                a.status                   AS activity_status
+            FROM activities a
+            WHERE a.linked_customer_id IS NOT NULL
+
+            UNION ALL
+
+            SELECT
+                h.id                       AS entry_id,
+                h.tenant_id,
+                o.customer_id,
+                'OpportunityStageChange'   AS entry_kind,
+                'StageChanged'             AS event_type,
+                ('Stage: ' || COALESCE(h.from_stage, 'New') || ' → ' || h.to_stage) AS summary,
+                h.notes                    AS detail,
+                h.opportunity_id           AS linked_opportunity_id,
+                NULL::uuid                 AS linked_activity_id,
+                h.changed_by               AS actor_id,
+                h.changed_at               AS occurred_at,
+                NULL::text                 AS activity_status
+            FROM opportunity_stage_history h
+            JOIN opportunities o ON o.id = h.opportunity_id AND o.tenant_id = h.tenant_id
+            WHERE o.customer_id IS NOT NULL
+
+            UNION ALL
+
+            SELECT
+                ae.id                      AS entry_id,
+                ae.tenant_id,
+                ae.customer_id,
+                'AuditEvent'               AS entry_kind,
+                COALESCE(ae.event_type, ae.action) AS event_type,
+                COALESCE(ae.entity_type, ae.aggregate_type, 'System') AS summary,
+                NULL::text                 AS detail,
+                ae.aggregate_id            AS linked_opportunity_id,
+                NULL::uuid                 AS linked_activity_id,
+                ae.actor_id,
+                COALESCE(ae.occurred_at, now()) AS occurred_at,
+                NULL::text                 AS activity_status
+            FROM audit_events ae
+            WHERE ae.customer_id IS NOT NULL
+              AND COALESCE(ae.aggregate_type, '') <> 'Activity';
         """;
 
     public const string PipelineEvolutionSql = """

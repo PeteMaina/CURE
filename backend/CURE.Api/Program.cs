@@ -279,6 +279,7 @@ public sealed class PostgresReadinessCheck(
                         ('contacts', 'tenant_isolation_contacts'),
                         ('leads', 'tenant_isolation_leads'),
                         ('opportunities', 'tenant_isolation_opportunities'),
+                        ('opportunity_stage_history', 'tenant_isolation_opportunity_stage_history'),
                         ('activities', 'tenant_isolation_activities'),
                         ('cases', 'tenant_isolation_cases'),
                         ('saved_views', 'tenant_isolation_saved_views'),
@@ -309,7 +310,25 @@ public sealed class PostgresReadinessCheck(
             }
 
             command.CommandText = """
-                SELECT COALESCE(max(version), 0) >= 2
+                SELECT COALESCE(
+                    view_info.reloptions @> ARRAY['security_invoker=true']
+                    AND has_table_privilege(current_user, view_info.oid, 'SELECT'),
+                    false)
+                FROM pg_class view_info
+                JOIN pg_namespace schema_info ON schema_info.oid = view_info.relnamespace
+                WHERE schema_info.nspname = 'public'
+                  AND view_info.relname = 'customer_timeline_view'
+                  AND view_info.relkind = 'v';
+                """;
+            var timelineViewIsTenantScoped = (bool?)await command.ExecuteScalarAsync(cancellationToken);
+            if (timelineViewIsTenantScoped != true)
+            {
+                return HealthCheckResult.Unhealthy(
+                    "The customer timeline view must execute with the caller's row-level security.");
+            }
+
+            command.CommandText = """
+                SELECT COALESCE(max(version), 0) >= 5
                 FROM cure_schema_migrations;
                 """;
             var migrationsApplied = (bool?)await command.ExecuteScalarAsync(cancellationToken);
