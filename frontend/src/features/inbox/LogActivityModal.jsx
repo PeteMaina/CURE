@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, MenuItem, Button, Stack, CircularProgress, Alert,
@@ -35,7 +35,9 @@ export default function LogActivityModal({
   const [type, setType] = useState(defaultType);
   const [subject, setSubject] = useState('');
   const [notes, setNotes] = useState('');
+  const [scheduledAt, setScheduledAt] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const idempotencyKey = useRef(null);
 
   // Reset form when modal opens
   React.useEffect(() => {
@@ -43,14 +45,19 @@ export default function LogActivityModal({
       setType(defaultType);
       setSubject('');
       setNotes('');
+      setScheduledAt('');
       setErrorMsg('');
+      idempotencyKey.current = null;
     }
   }, [open, defaultType]);
 
   const { mutate, isPending } = useMutation({
-    mutationFn: (payload) => activityApi.log(payload),
+    mutationFn: ({ payload, key }) => activityApi.log(payload, key),
     onSuccess: () => {
+      idempotencyKey.current = null;
       queryClient.invalidateQueries({ queryKey: ['customer-timeline', customerId] });
+      queryClient.invalidateQueries({ queryKey: ['home-dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['inbox'] });
       onLogged?.();
     },
     onError: (err) => setErrorMsg(err?.message ?? 'Failed to log activity.'),
@@ -59,13 +66,23 @@ export default function LogActivityModal({
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!subject.trim()) { setErrorMsg('Subject is required.'); return; }
+    idempotencyKey.current ??= crypto.randomUUID();
     mutate({
-      type,
-      subject: subject.trim(),
-      notes:   notes.trim() || undefined,
-      linkedCustomerId:    customerId || undefined,
-      linkedOpportunityId: linkedOpportunityId || undefined,
+      key: idempotencyKey.current,
+      payload: {
+        type,
+        subject: subject.trim(),
+        notes:   notes.trim() || undefined,
+        scheduledAt: scheduledAt ? new Date(scheduledAt).toISOString() : undefined,
+        linkedCustomerId:    customerId || undefined,
+        linkedOpportunityId: linkedOpportunityId || undefined,
+      },
     });
+  };
+
+  const edit = (setter) => (event) => {
+    idempotencyKey.current = null;
+    setter(event.target.value);
   };
 
   return (
@@ -77,7 +94,7 @@ export default function LogActivityModal({
           <Stack spacing={2}>
             <TextField
               select label="Type" value={type}
-              onChange={(e) => setType(e.target.value)}
+              onChange={edit(setType)}
               size="small" fullWidth>
               {ACTIVITY_TYPES.map((t) => (
                 <MenuItem key={t.value} value={t.value}>{t.label}</MenuItem>
@@ -85,14 +102,24 @@ export default function LogActivityModal({
             </TextField>
             <TextField
               label="Subject" value={subject}
-              onChange={(e) => setSubject(e.target.value)}
+              onChange={edit(setSubject)}
               size="small" fullWidth required
               placeholder={type === 'Call' ? 'e.g. Follow-up call with procurement' : 'Activity subject'} />
             <TextField
               label="Notes" value={notes}
-              onChange={(e) => setNotes(e.target.value)}
+              onChange={edit(setNotes)}
               size="small" fullWidth multiline minRows={3}
               placeholder="Optional notes…" />
+            <TextField
+              label="Schedule date and time"
+              type="datetime-local"
+              value={scheduledAt}
+              onChange={edit(setScheduledAt)}
+              size="small"
+              fullWidth
+              InputLabelProps={{ shrink: true }}
+              helperText="Optional. Scheduled activities appear in the work queue when due."
+            />
           </Stack>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>

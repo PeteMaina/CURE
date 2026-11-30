@@ -109,9 +109,9 @@ export const pipelineApi = {
 };
 
 export const activityApi = {
-  log: (payload) => request('/activities', {
+  log: (payload, idempotencyKey) => request('/activities', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
     body: JSON.stringify(payload),
   }),
   complete: (activityId, outcome) => request(`/activities/${activityId}/complete`, {
@@ -124,6 +124,10 @@ export const activityApi = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ reason }),
   }),
-  timeline: (customerId, limit = 25, before) =>
-    request(`/customers/${customerId}/timeline?limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ''}`),
+  timeline: (customerId, limit = 25, before, beforeEntryId) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (before) params.set('before', before);
+    if (beforeEntryId) params.set('beforeEntryId', beforeEntryId);
+    return request(`/customers/${customerId}/timeline?${params}`);
+  },
 };

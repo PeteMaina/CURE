@@ -206,13 +206,13 @@ export default function CustomerDetailPage() {
         linkMutation.isError ||
         unlinkMutation.isError ||
         contactsQuery.isError) && (
-        <div className="inline-error" role="alert">
-          {updateMutation.error?.message ||
-            linkMutation.error?.message ||
-            unlinkMutation.error?.message ||
-            contactsQuery.error?.message}
-        </div>
-      )}
+          <div className="inline-error" role="alert">
+            {updateMutation.error?.message ||
+              linkMutation.error?.message ||
+              unlinkMutation.error?.message ||
+              contactsQuery.error?.message}
+          </div>
+        )}
 
       {editing && (
         <CustomerForm

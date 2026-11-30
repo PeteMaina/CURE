@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import {
   Box, Typography, Chip, Divider, IconButton, Tooltip,
   CircularProgress, Alert, Button, Menu, MenuItem,
-  Card, CardContent, Stack,
+  Card, CardContent, Stack, Dialog, DialogTitle, DialogContent,
+  DialogActions, TextField,
 } from '@mui/material';
 import PhoneIcon from '@mui/icons-material/Phone';
 import EmailIcon from '@mui/icons-material/Email';
@@ -15,7 +16,7 @@ import SmsIcon from '@mui/icons-material/Sms';
 import TrendingUpIcon from '@mui/icons-material/TrendingUp';
 import HistoryIcon from '@mui/icons-material/History';
 import AddIcon from '@mui/icons-material/Add';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { activityApi } from '../../services/api';
 import LogActivityModal from './LogActivityModal';
 
@@ -47,8 +48,10 @@ function relativeTime(iso) {
   return `${days}d ago`;
 }
 
-function TimelineEntry({ entry }) {
+function TimelineEntry({ entry, onComplete, isCompleting }) {
   const meta = typeMeta(entry.eventType);
+  const canComplete = entry.entryKind === 'Activity'
+    && ['Planned', 'InProgress'].includes(entry.activityStatus);
   return (
     <Box sx={{ display: 'flex', gap: 1.5, py: 1.25 }}>
       <Box sx={{
@@ -69,12 +72,25 @@ function TimelineEntry({ entry }) {
           <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>
             {relativeTime(entry.occurredAt)}
           </Typography>
+          {entry.activityStatus && (
+            <Chip label={entry.activityStatus} size="small" variant="outlined" />
+          )}
         </Stack>
         {entry.detail && (
           <Typography variant="caption" color="text.secondary"
             sx={{ display: 'block', mt: 0.3, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
             {entry.detail}
           </Typography>
+        )}
+        {canComplete && (
+          <Button
+            size="small"
+            sx={{ mt: 0.5 }}
+            disabled={isCompleting}
+            onClick={() => onComplete(entry)}
+          >
+            Complete activity
+          </Button>
         )}
       </Box>
     </Box>
@@ -96,21 +112,45 @@ export default function ActivityFeedWidget({ customerId, compact = false }) {
   const [logModalOpen, setLogModalOpen] = useState(false);
   const [anchorEl, setAnchorEl] = useState(null);
   const [selectedType, setSelectedType] = useState('Call');
+  const [completionTarget, setCompletionTarget] = useState(null);
+  const [completionOutcome, setCompletionOutcome] = useState('');
+  const [completionError, setCompletionError] = useState('');
 
-  const { data, isLoading, isError, error } = useQuery({
+  const { data, isLoading, isError, error, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
     queryKey: ['customer-timeline', customerId],
-    queryFn: () => activityApi.timeline(customerId, 25),
+    queryFn: ({ pageParam }) => activityApi.timeline(
+      customerId,
+      25,
+      pageParam?.before,
+      pageParam?.beforeEntryId,
+    ),
+    initialPageParam: null,
+    getNextPageParam: (lastPage) => {
+      const timeline = lastPage?.data;
+      if (!timeline?.hasMore || !timeline.oldestEntryAt || !timeline.oldestEntryId) return undefined;
+      return {
+        before: timeline.oldestEntryAt,
+        beforeEntryId: timeline.oldestEntryId,
+      };
+    },
     enabled: !!customerId,
     staleTime: 30_000,
   });
 
   const completeMutation = useMutation({
     mutationFn: ({ id, outcome }) => activityApi.complete(id, outcome),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['customer-timeline', customerId] }),
+    onSuccess: () => {
+      setCompletionTarget(null);
+      setCompletionOutcome('');
+      setCompletionError('');
+      queryClient.invalidateQueries({ queryKey: ['customer-timeline', customerId] });
+      queryClient.invalidateQueries({ queryKey: ['home-dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['inbox'] });
+    },
+    onError: (mutationError) => setCompletionError(mutationError?.message ?? 'Could not complete activity.'),
   });
 
-  const entries = data?.data?.entries ?? [];
-  const hasMore = data?.data?.hasMore ?? false;
+  const entries = data?.pages.flatMap((page) => page?.data?.entries ?? []) ?? [];
 
   const handleQuickLog = (type) => {
     setSelectedType(type);
@@ -165,15 +205,28 @@ export default function ActivityFeedWidget({ customerId, compact = false }) {
         <Box>
           {entries.map((entry, i) => (
             <React.Fragment key={entry.entryId}>
-              <TimelineEntry entry={entry} onComplete={completeMutation.mutate} />
+              <TimelineEntry
+                entry={entry}
+                onComplete={(selected) => {
+                  setCompletionTarget(selected);
+                  setCompletionOutcome('');
+                  setCompletionError('');
+                }}
+                isCompleting={completeMutation.isPending}
+              />
               {i < entries.length - 1 && <Divider />}
             </React.Fragment>
           ))}
-          {hasMore && (
-            <Typography variant="caption" color="text.secondary"
-              sx={{ display: 'block', textAlign: 'center', mt: 1 }}>
-              Scroll for older entries
-            </Typography>
+          {hasNextPage && (
+            <Box sx={{ display: 'flex', justifyContent: 'center', py: 1 }}>
+              <Button
+                size="small"
+                onClick={() => fetchNextPage()}
+                disabled={isFetchingNextPage}
+              >
+                {isFetchingNextPage ? 'Loading…' : 'Load older activity'}
+              </Button>
+            </Box>
           )}
         </Box>
       )}
@@ -188,6 +241,53 @@ export default function ActivityFeedWidget({ customerId, compact = false }) {
           queryClient.invalidateQueries({ queryKey: ['customer-timeline', customerId] });
         }}
       />
+      <Dialog
+        open={Boolean(completionTarget)}
+        onClose={() => {
+          if (!completeMutation.isPending) setCompletionTarget(null);
+        }}
+        fullWidth
+        maxWidth="sm"
+      >
+        <DialogTitle>Complete activity</DialogTitle>
+        <DialogContent>
+          {completionError && <Alert severity="error" sx={{ mb: 2 }}>{completionError}</Alert>}
+          <TextField
+            autoFocus
+            fullWidth
+            multiline
+            minRows={2}
+            margin="dense"
+            label="Outcome"
+            required={['Call', 'Meeting', 'Demo', 'Task'].includes(completionTarget?.eventType)}
+            value={completionOutcome}
+            onChange={(event) => setCompletionOutcome(event.target.value)}
+            helperText="Record what happened so the next person has useful context."
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setCompletionTarget(null)} disabled={completeMutation.isPending}>
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            disabled={
+              completeMutation.isPending
+              || (['Call', 'Meeting', 'Demo', 'Task'].includes(completionTarget?.eventType)
+                && !completionOutcome.trim())
+            }
+            onClick={() => {
+              if (!completionTarget?.linkedActivityId) return;
+              completeMutation.mutate({
+                id: completionTarget.linkedActivityId,
+                outcome: completionOutcome.trim() || undefined,
+              });
+            }}
+          >
+            {completeMutation.isPending ? 'Saving…' : 'Save outcome'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }
