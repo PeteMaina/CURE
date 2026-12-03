@@ -1,7 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AccessTimeOutlined,
   AddOutlined,
   AssignmentOutlined,
   BusinessOutlined,
@@ -17,35 +16,59 @@ import {
   SearchOutlined,
   SettingsOutlined,
   SupportAgentOutlined,
+  ViewListOutlined,
 } from "@mui/icons-material";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { notificationApi, workspaceApi } from "../services/api";
+import { getSessionProfile } from "../services/oidc";
+import { createSessionValue, SessionContext } from "../app/SessionContext";
+import useDialogFocus from "../hooks/useDialogFocus";
 
-const primaryNavigation = [
-  { label: "Home", to: "/", icon: DashboardOutlined },
-  { label: "Customers", to: "/customers", icon: BusinessOutlined },
-  { label: "Inbox", to: "/inbox", icon: InboxOutlined },
-  { label: "Organizations", to: "/organizations", icon: BusinessOutlined },
-  { label: "Contacts", to: "/contacts", icon: GroupsOutlined },
-  { label: "Leads", to: "/leads", icon: GroupsOutlined },
-  { label: "Opportunities", to: "/opportunities", icon: InsightsOutlined },
-  { label: "Pipeline", to: "/pipeline", icon: InsightsOutlined },
-  { label: "Activities", to: "/activities", icon: AssignmentOutlined },
-  { label: "Cases", to: "/cases", icon: SupportAgentOutlined },
+const navigationGroups = [
+  {
+    label: "Workspace",
+    items: [
+      { label: "Home", to: "/", icon: DashboardOutlined, exact: true },
+      { label: "Inbox", to: "/inbox", icon: InboxOutlined },
+      { label: "Customers", to: "/customers", icon: BusinessOutlined },
+    ],
+  },
+  {
+    label: "Relationships",
+    items: [
+      { label: "Organizations", to: "/organizations", icon: BusinessOutlined },
+      { label: "Contacts", to: "/contacts", icon: GroupsOutlined },
+      { label: "Activities", to: "/activities", icon: AssignmentOutlined },
+      { label: "Cases", to: "/cases", icon: SupportAgentOutlined },
+    ],
+  },
+  {
+    label: "Revenue",
+    items: [
+      { label: "Leads", to: "/leads", icon: GroupsOutlined },
+      { label: "Opportunities", to: "/opportunities", icon: InsightsOutlined },
+      { label: "Pipeline", to: "/pipeline", icon: InsightsOutlined },
+    ],
+  },
+  {
+    label: "Manage",
+    items: [
+      { label: "Saved views", to: "/saved-views", icon: ViewListOutlined },
+      { label: "Intelligence", icon: InsightsOutlined, unavailable: true },
+      { label: "Administration", icon: SettingsOutlined, unavailable: true },
+    ],
+  },
 ];
 
-const secondaryNavigation = [
-  { label: "Intelligence", to: "/intelligence", icon: InsightsOutlined },
-  { label: "Administration", to: "/administration", icon: SettingsOutlined },
-];
+const allNavigation = navigationGroups.flatMap((group) => group.items);
 
 const createOptions = [
-  { label: "Customer", path: "/customers" },
-  { label: "Contact", path: "/contacts" },
-  { label: "Lead", path: "/leads" },
-  { label: "Opportunity", path: "/opportunities" },
-  { label: "Activity", path: "/activities" },
-  { label: "Case", path: "/cases" },
+  { label: "Customer", path: "/customers", policy: "CustomerWrite" },
+  { label: "Contact", path: "/contacts", policy: "ContactWrite" },
+  { label: "Lead", path: "/leads", policy: "SalesWrite" },
+  { label: "Opportunity", path: "/opportunities", policy: "SalesWrite" },
+  { label: "Activity", path: "/activities", policy: "ActivityWrite" },
+  { label: "Case", path: "/cases", policy: "CaseWrite" },
 ];
 
 export default function AppShell({ children }) {
@@ -56,13 +79,15 @@ export default function AppShell({ children }) {
   const [searchTerm, setSearchTerm] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [session, setSession] = useState(() => createSessionValue(null));
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const currentLabel =
-    [...primaryNavigation, ...secondaryNavigation].find(
-      (item) => item.to === location.pathname,
-    )?.label || "Workspace";
+  const currentLabel = allNavigation.find((item) =>
+    item.exact ? location.pathname === item.to : item.to && location.pathname.startsWith(item.to),
+  )?.label || "Workspace";
+  const closeSearch = useCallback(() => setSearchOpen(false), []);
+  const searchDialogRef = useDialogFocus(searchOpen, closeSearch);
 
   const notificationQuery = useQuery({
     queryKey: ["notifications"],
@@ -92,6 +117,20 @@ export default function AppShell({ children }) {
   const unreadCount = notificationFeed?.unreadCount || 0;
   const searchResults = searchQuery.data?.data || [];
   const notifications = notificationFeed?.data || [];
+
+  useEffect(() => {
+    let active = true;
+    getSessionProfile()
+      .then((profile) => {
+        if (active && profile) setSession(createSessionValue(profile));
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    document.title = `${currentLabel} | CURE`;
+  }, [currentLabel]);
 
   useEffect(() => {
     const timer = window.setTimeout(
@@ -151,7 +190,9 @@ export default function AppShell({ children }) {
   }
 
   return (
+    <SessionContext.Provider value={session}>
     <div className={`app-shell ${collapsed ? "is-collapsed" : ""}`}>
+      <a className="skip-link" href="#main-content">Skip to workspace content</a>
       <aside className={`sidebar ${mobileOpen ? "is-mobile-open" : ""}`}>
         <div className="brand-row">
           <div className="brand-mark" aria-hidden="true">
@@ -159,7 +200,7 @@ export default function AppShell({ children }) {
           </div>
           <div className="brand-copy">
             <strong>CURE</strong>
-            <span>The World Class CRM</span>
+            <span>Relationship operations</span>
           </div>
           <button
             className="icon-button sidebar-close"
@@ -188,7 +229,7 @@ export default function AppShell({ children }) {
           {createOpen && (
             <div className="create-menu" role="menu" aria-label="Create a record">
               <p className="eyebrow">Create new</p>
-              {createOptions.map((option) => (
+              {createOptions.filter((option) => session.can(option.policy)).map((option) => (
                 <button
                   key={option.path}
                   role="menuitem"
@@ -205,25 +246,26 @@ export default function AppShell({ children }) {
           )}
         </div>
         <nav className="primary-nav" aria-label="Primary navigation">
-          <p className="nav-label">Workspace</p>
-          {primaryNavigation.map((item) => (
-            <NavigationItem
-              key={item.label}
-              item={item}
-              badge={item.to === "/inbox" ? unreadCount : undefined}
-            />
-          ))}
-          <p className="nav-label nav-label-lower">Manage</p>
-          {secondaryNavigation.map((item) => (
-            <NavigationItem key={item.label} item={item} />
+          {navigationGroups.map((group) => (
+            <div className="nav-group" key={group.label}>
+              <p className="nav-label">{group.label}</p>
+              {group.items.map((item) => (
+                <NavigationItem
+                  key={item.label}
+                  item={item}
+                  collapsed={collapsed}
+                  badge={item.to === "/inbox" ? unreadCount : undefined}
+                />
+              ))}
+            </div>
           ))}
         </nav>
         <div className="sidebar-footer">
           <div className="workspace-switcher">
-            <span className="workspace-avatar">CI</span>
+            <span className="workspace-avatar">CW</span>
             <span className="workspace-name">
-              <strong>CURE Industries</strong>
-              <small>workspace</small>
+              <strong>CURE workspace</strong>
+              <small>current tenant</small>
             </span>
             <ChevronRightOutlined />
           </div>
@@ -284,7 +326,6 @@ export default function AppShell({ children }) {
                 >
                   <div className="popover-heading">
                     <div>
-                      <p className="eyebrow">Recorded attention</p>
                       <h2>Notifications</h2>
                     </div>
                     <span>{unreadCount} unread</span>
@@ -355,26 +396,16 @@ export default function AppShell({ children }) {
                 </section>
               )}
             </div>
-            <button
-              className="icon-button"
-              type="button"
-              aria-label="Help and support is not connected"
-              title="Help and support is not connected"
-              disabled
-            >
-              <AccessTimeOutlined />
-            </button>
-            <button className="user-menu" type="button" aria-label="Current user">
-              <span className="user-avatar">JD</span>
+            <div className="user-menu" aria-label={`Signed in as ${session.name}, ${session.role || 'role not supplied'}`}>
+              <span className="user-avatar">{session.initials}</span>
               <span className="user-details">
-                <strong>Jordan Davis</strong>
-                <small>Administrator</small>
+                <strong>{session.name}</strong>
+                <small>{session.role || "Authenticated user"}</small>
               </span>
-              <ChevronRightOutlined />
-            </button>
+            </div>
           </div>
         </header>
-        <main className="main-content">{children}</main>
+        <main className="main-content" id="main-content" tabIndex="-1">{children}</main>
       </div>
       {mobileOpen && (
         <button
@@ -397,6 +428,7 @@ export default function AppShell({ children }) {
             role="dialog"
             aria-modal="true"
             aria-labelledby="global-search-title"
+            ref={searchDialogRef}
           >
             <div className="search-dialog-input">
               <SearchOutlined />
@@ -456,15 +488,31 @@ export default function AppShell({ children }) {
         </div>
       )}
     </div>
+    </SessionContext.Provider>
   );
 }
 
-function NavigationItem({ item, badge }) {
+function NavigationItem({ item, badge, collapsed }) {
   const Icon = item.icon;
+  if (item.unavailable) {
+    return (
+      <span
+        className="nav-item is-unavailable"
+        aria-disabled="true"
+        title={`${item.label} is not available yet`}
+      >
+        <Icon />
+        <span>{item.label}</span>
+        {!collapsed && <small>Not available</small>}
+      </span>
+    );
+  }
   return (
     <NavLink
       className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
       to={item.to}
+      end={item.exact}
+      title={collapsed ? item.label : undefined}
     >
       <Icon />
       <span>{item.label}</span>

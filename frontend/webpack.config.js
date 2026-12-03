@@ -13,13 +13,19 @@ const webpack = require('webpack');
 
 const SRC = path.resolve(__dirname, 'src');
 const DIST = path.resolve(__dirname, 'dist');
+const API_CONFIGURATION = require(path.resolve(__dirname, '../backend/CURE.Api/appsettings.json'));
+const apiVersion = API_CONFIGURATION.Api && API_CONFIGURATION.Api.Version;
+
+if (!Number.isInteger(apiVersion) || apiVersion < 1) {
+  throw new Error('Api:Version in backend/CURE.Api/appsettings.json must be a positive integer.');
+}
 
 module.exports = (env, argv) => {
   const isProduction = argv.mode === 'production';
 
   // The API base URL is a public value by definition — it ships in the bundle.
   // No secret may ever be injected here.
-  const apiBaseUrl = process.env.CURE_API_BASE_URL || '/api/v1';
+  const apiBaseUrl = process.env.CURE_API_BASE_URL || `/api/v${apiVersion}`;
 
   return {
     mode: isProduction ? 'production' : 'development',

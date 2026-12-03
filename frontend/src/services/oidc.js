@@ -42,3 +42,12 @@ export async function getAccessToken() {
   }
   return sessionStorage.getItem("cure.accessToken");
 }
+
+export async function getSessionProfile() {
+  if (process.env.NODE_ENV === 'development' && !oidcManager) {
+    return { name: 'Local administrator', role: 'Administrator' };
+  }
+  if (!oidcManager) return null;
+  const user = await oidcManager.getUser();
+  return user && !user.expired ? user.profile : null;
+}

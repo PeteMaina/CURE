@@ -36,9 +36,8 @@ export default function LoginPage() {
         <div className="login-brand">
           <span className="login-mark">C</span>
           <strong>CURE</strong>
-          <small>The World Class CRM</small>
+          <small>Relationship operations</small>
         </div>
-        <p className="eyebrow">Secure access</p>
         <h1>Sign in</h1>
         {isOidcConfigured && (
           <button

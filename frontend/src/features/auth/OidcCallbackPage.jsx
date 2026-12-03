@@ -25,7 +25,6 @@ export default function OidcCallbackPage() {
   return (
     <div className="login-page">
       <div className="login-panel" aria-live="polite">
-        <p className="eyebrow">Secure access</p>
         <h1>{error ? "Sign-in could not be completed" : "Verifying sign-in"}</h1>
         {error ? (
           <>

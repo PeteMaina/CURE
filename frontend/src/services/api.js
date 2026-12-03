@@ -1,6 +1,6 @@
 import { getAccessToken } from "./oidc";
 
-const API_BASE_URL = process.env.CURE_API_BASE_URL || '/api/v1';
+const API_BASE_URL = process.env.CURE_API_BASE_URL;
 
 export class ApiError extends Error {
   constructor(message, { status, code, requestId } = {}) {
