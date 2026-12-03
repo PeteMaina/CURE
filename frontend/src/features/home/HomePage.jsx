@@ -12,6 +12,7 @@ import {
 } from "@mui/icons-material";
 import { Link, useNavigate } from "react-router-dom";
 import { workspaceApi } from "../../services/api";
+import { isValidDashboardModel } from "./dashboardModel.mjs";
 
 export default function HomePage() {
   const navigate = useNavigate();
@@ -37,18 +38,19 @@ export default function HomePage() {
     );
   }
 
-  if (dashboard.isError) {
+  if (dashboard.isError || !isValidDashboardModel(model)) {
     return (
       <div className="page">
         <div className="state-panel error-state" role="alert">
-          <InsightsOutlined />
-          <h1>Workspace overview is unavailable</h1>
-          <p>{dashboard.error.message}</p>
+          <ErrorOutline />
+          <h1>We couldn't load the overview</h1>
+          <p>Check your connection, then try again.</p>
           <button
             className="button button-secondary"
             onClick={() => dashboard.refetch()}
+            disabled={dashboard.isFetching}
           >
-            <RefreshOutlined /> Try again
+            <RefreshOutlined /> {dashboard.isFetching ? "Trying again..." : "Try again"}
           </button>
         </div>
       </div>
@@ -57,24 +59,17 @@ export default function HomePage() {
 
   const counts = model.counts;
   const greeting = getGreeting();
+  const userName = typeof model.userName === "string" ? model.userName.trim() : "";
 
   return (
     <div className="page page-home">
       <div className="page-heading home-heading">
         <div>
-          <p className="eyebrow">
-            {new Intl.DateTimeFormat(undefined, {
-              weekday: "long",
-              month: "long",
-              day: "numeric",
-              year: "numeric",
-            }).format(new Date())}
-          </p>
           <h1>
-            {greeting}, {model.userName}.
+            {greeting}{userName ? `, ${userName}` : ""}.
           </h1>
           <p className="page-subtitle">
-            A current view of recorded work in this workspace.
+            Your customers, deals, and work due soon.
           </p>
         </div>
         <button
@@ -95,8 +90,7 @@ export default function HomePage() {
 
       <div className="section-heading">
         <div>
-          <p className="eyebrow">Attention</p>
-          <h2>Recorded work that needs review</h2>
+          <h2>Needs your attention</h2>
         </div>
         <Link className="text-link" to="/inbox">
           Open inbox <ArrowForwardOutlined />
@@ -111,10 +105,9 @@ export default function HomePage() {
       ) : (
         <section className="panel empty-panel">
           <ScheduleOutlined />
-          <h3>No due activities or open cases found</h3>
+          <h3>Nothing needs your attention right now</h3>
           <p>
-            This reflects the records currently available. CURE does not infer
-            health risks or commitments until their source data exists.
+            This list shows only tasks and cases saved in CURE.
           </p>
         </section>
       )}
@@ -123,7 +116,6 @@ export default function HomePage() {
         <section className="panel">
           <div className="panel-heading">
             <div>
-              <p className="eyebrow">Recently updated</p>
               <h2>Customers</h2>
             </div>
             <BusinessOutlined className="panel-heading-icon" />
@@ -161,7 +153,6 @@ export default function HomePage() {
         <section className="panel">
           <div className="panel-heading">
             <div>
-              <p className="eyebrow">Activity records</p>
               <h2>Recent activity</h2>
             </div>
             <AssignmentOutlined className="panel-heading-icon" />
@@ -205,11 +196,10 @@ export default function HomePage() {
       <section className="panel intelligence-note">
         <ErrorOutline />
         <div>
-          <h2>Relationship intelligence is not available yet</h2>
+          <h2>More insights aren't ready yet</h2>
           <p>
-            Health scores, risk signals, forecasts, and recommended actions
-            will appear only when their evidence and calculation services are
-            connected. No risk-free status is implied by an empty signal list.
+            Health scores and forecasts will appear when CURE has enough data
+            to calculate them. It won't guess.
           </p>
         </div>
       </section>
@@ -237,7 +227,7 @@ function AttentionItem({ item }) {
     : null;
 
   return (
-    <article className="attention-item">
+    <article className={`attention-item ${item.entityType}`}>
       <span className={`attention-item-icon ${item.entityType}`}>
         {item.entityType === "case" ? (
           <SupportAgentOutlined />
@@ -246,12 +236,12 @@ function AttentionItem({ item }) {
         )}
       </span>
       <div className="attention-item-copy">
-        <p className="eyebrow">
+        <h3>{item.title}</h3>
+        <p className="record-meta">
           {item.category}
           {item.priority ? ` · ${item.priority}` : ""}
           {item.dueAt && new Date(item.dueAt) < new Date() ? " · Overdue" : ""}
         </p>
-        <h3>{item.title}</h3>
         <p>
           {item.description || `${label} status: ${item.status}`}
           {item.customerName && customerLink ? (
@@ -281,8 +271,10 @@ function getGreeting() {
 
 function formatDate(value) {
   if (!value) return "date not recorded";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "date not recorded";
   return new Intl.DateTimeFormat(undefined, {
     month: "short",
     day: "numeric",
-  }).format(new Date(value));
+  }).format(date);
 }

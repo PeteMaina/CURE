@@ -26,35 +26,43 @@ import HighlightOffOutlined from '@mui/icons-material/HighlightOffOutlined';
 import HistoryOutlined from '@mui/icons-material/HistoryOutlined';
 import TransformOutlined from '@mui/icons-material/TransformOutlined';
 import { pipelineApi, coreApi } from '../../services/api';
+import { useSession } from '../../app/SessionContext';
+import {
+  getStageExpectedAmount,
+  getWinRateDisplay,
+  isValidPipelineSummary,
+} from './pipelineMetrics.mjs';
 
 const STAGES = [
-  { key: 'Qualification', label: 'Qualification', probability: 10, color: '#3b82f6' },
-  { key: 'Discovery', label: 'Discovery', probability: 25, color: '#6366f1' },
-  { key: 'Proposal', label: 'Proposal', probability: 50, color: '#8b5cf6' },
-  { key: 'Negotiation', label: 'Negotiation', probability: 75, color: '#f59e0b' },
-  { key: 'ClosedWon', label: 'Closed Won', probability: 100, color: '#10b981' },
-  { key: 'ClosedLost', label: 'Closed Lost', probability: 0, color: '#ef4444' },
+  { key: 'Qualification', label: 'Qualification', probability: 10, color: '#2c6f96' },
+  { key: 'Discovery', label: 'Discovery', probability: 25, color: '#087e8b' },
+  { key: 'Proposal', label: 'Proposal', probability: 50, color: '#447f78' },
+  { key: 'Negotiation', label: 'Negotiation', probability: 75, color: '#a86412' },
+  { key: 'ClosedWon', label: 'Closed Won', probability: 100, color: '#287451' },
+  { key: 'ClosedLost', label: 'Closed Lost', probability: 0, color: '#b33c38' },
 ];
 
 const WIN_REASONS = [
-  { value: 'BEST_VALUE', label: 'Superior Value Proposition' },
-  { value: 'PRODUCT_CAPABILITIES', label: 'Product Fit & Capabilities' },
-  { value: 'RELATIONSHIP_TRUST', label: 'Executive Relationship & Trust' },
-  { value: 'EXECUTIVE_SPONSOR', label: 'Strong Executive Sponsor' },
-  { value: 'PRICING_DISCOUNT', label: 'Competitive Commercial Pricing' },
+  { value: 'BEST_VALUE', label: 'Best value' },
+  { value: 'PRODUCT_CAPABILITIES', label: 'Product fit' },
+  { value: 'RELATIONSHIP_TRUST', label: 'Strong relationship' },
+  { value: 'EXECUTIVE_SPONSOR', label: 'Support from a senior leader' },
+  { value: 'PRICING_DISCOUNT', label: 'Better price' },
 ];
 
 const LOSS_REASONS = [
-  { value: 'COMPETITOR_SELECTED', label: 'Competitor Selected' },
-  { value: 'BUDGET_CANCELLED', label: 'Budget Deprioritized/Cancelled' },
-  { value: 'PRICE_TOO_HIGH', label: 'Price Resistance' },
-  { value: 'DECISION_MAKER_UNAVAILABLE', label: 'Lack of Executive Authority' },
-  { value: 'TIMING_POSTPONED', label: 'Postponed to Future Quarter' },
-  { value: 'GHOSTED_NO_RESPONSE', label: 'Prospect Stopped Responding' },
+  { value: 'COMPETITOR_SELECTED', label: 'Chose a competitor' },
+  { value: 'BUDGET_CANCELLED', label: 'Budget changed' },
+  { value: 'PRICE_TOO_HIGH', label: 'Price was too high' },
+  { value: 'DECISION_MAKER_UNAVAILABLE', label: 'No decision maker' },
+  { value: 'TIMING_POSTPONED', label: 'Decision delayed' },
+  { value: 'GHOSTED_NO_RESPONSE', label: 'No reply' },
 ];
 
 export default function PipelineBoardPage() {
   const queryClient = useQueryClient();
+  const { can } = useSession();
+  const canWrite = can('SalesWrite');
   const [selectedOpp, setSelectedOpp] = useState(null);
   const [transitionDialog, setTransitionDialog] = useState(false);
   const [targetStage, setTargetStage] = useState('');
@@ -66,7 +74,8 @@ export default function PipelineBoardPage() {
   const [convertDialog, setConvertDialog] = useState(false);
   const [selectedLead, setSelectedLead] = useState(null);
   const [customerType, setCustomerType] = useState('Business');
-  const [createOppOnConvert, setCreateOppOnConvert] = useState(true);
+  const createOppOnConvert = true;
+  const [opportunityAmount, setOpportunityAmount] = useState('');
   const [formError, setFormError] = useState(null);
 
   // Queries
@@ -144,11 +153,11 @@ export default function PipelineBoardPage() {
 
   const handleConfirmTransition = () => {
     if (!targetStage) {
-      setFormError('Please select a target stage.');
+      setFormError('Choose a stage.');
       return;
     }
     if ((targetStage === 'ClosedWon' || targetStage === 'ClosedLost') && !closeReason) {
-      setFormError('A reason is mandatory when closing an opportunity.');
+      setFormError('Choose why this deal was won or lost.');
       return;
     }
     transitionMutation.mutate({
@@ -165,113 +174,160 @@ export default function PipelineBoardPage() {
 
   const handleConvertLead = () => {
     if (!selectedLead) return;
+    if (createOppOnConvert && (opportunityAmount === '' || Number(opportunityAmount) < 0)) {
+      setFormError('Enter the deal value before converting this lead.');
+      return;
+    }
     convertLeadMutation.mutate({
       id: selectedLead.id,
       payload: {
         customerType,
         createOpportunity: createOppOnConvert,
         opportunityName: `${selectedLead.companyName || selectedLead.lastName} - Qualified Deal`,
-        opportunityAmount: selectedLead.estimatedValue || 25000,
+        opportunityAmount: createOppOnConvert ? Number(opportunityAmount) : null,
         currency: 'USD',
       },
     });
   };
 
-  const summary = summaryQuery.data?.data;
-  const opportunities = oppsQuery.data?.data?.items || oppsQuery.data?.data || [];
-  const leads = leadsQuery.data?.data?.items || leadsQuery.data?.data || [];
-  const convertibleLeads = leads.filter((l) => l.status !== 'CONVERTED');
+  const summaryData = summaryQuery.data?.data;
+  const summaryAvailable =
+    !summaryQuery.isError && isValidPipelineSummary(summaryData);
+  const summary = summaryAvailable ? summaryData : null;
+  const opportunities = getCollectionItems(oppsQuery.data);
+  const leads = getCollectionItems(leadsQuery.data);
+  const opportunitiesAvailable =
+    !oppsQuery.isError &&
+    opportunities !== null &&
+    opportunities.every(isValidOpportunity);
+  const leadsAvailable =
+    !leadsQuery.isError && leads !== null && leads.every(isValidLead);
+  const convertibleLeads = (leads || []).filter((lead) => lead.status !== 'CONVERTED');
+  const summaryUnavailable =
+    summaryQuery.isError || (!summaryQuery.isLoading && !summaryAvailable);
+  const leadsUnavailable =
+    leadsQuery.isError || (!leadsQuery.isLoading && !leadsAvailable);
+  const winRate = summaryQuery.isLoading
+    ? { value: '—', description: 'Loading win rate...' }
+    : getWinRateDisplay(summary);
 
   const oppsByStage = STAGES.reduce((acc, stage) => {
-    acc[stage.key] = opportunities.filter((o) =>
+    acc[stage.key] = (opportunities || []).filter((o) =>
       o.stage?.toUpperCase() === stage.key.toUpperCase()
     );
     return acc;
   }, {});
 
-  const formatMoney = (val) =>
-    new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(val || 0);
+  const formatMoney = (val) => val === null || val === undefined
+    ? '—'
+    : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(val);
+
+  const retrySummaryAndLeads = () => {
+    if (summaryUnavailable) void summaryQuery.refetch();
+    if (leadsUnavailable) void leadsQuery.refetch();
+  };
 
   return (
-    <Box sx={{ p: 3 }}>
+    <Box className="page pipeline-page">
       {/* Header & KPI Summary */}
       <Box sx={{ mb: 4, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
         <div>
           <Typography variant="h4" fontWeight={700} gutterBottom>
-            Revenue Pipeline & Deal Flow
+            Revenue pipeline
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            Deterministic stage gates, weighted revenue forecasts, and atomic lead conversion.
+            Track deals, see their expected value, and turn ready leads into customers.
           </Typography>
         </div>
-        <Button
+        {canWrite && <Button
           variant="contained"
           color="primary"
           startIcon={<TransformOutlined />}
           onClick={() => { setFormError(null); setConvertDialog(true); }}
         >
-          Convert Qualified Lead
-        </Button>
+          Convert lead
+        </Button>}
       </Box>
+
+      {(summaryUnavailable || leadsUnavailable) && (
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              onClick={retrySummaryAndLeads}
+              disabled={summaryQuery.isFetching || leadsQuery.isFetching}
+            >
+              Try again
+            </Button>
+          }
+        >
+          Some pipeline details couldn't be loaded.
+        </Alert>
+      )}
 
       {/* KPI Summary Cards */}
       <Grid container spacing={2} sx={{ mb: 4 }}>
-        <Grid item xs={12} sm={6} md={3}>
-          <Card variant="outlined" sx={{ borderLeft: '4px solid #3b82f6' }}>
+        <Grid item xs={6} sm={6} md={3}>
+          <Card variant="outlined">
             <CardContent sx={{ py: 1.5 }}>
               <Typography variant="caption" color="text.secondary" fontWeight={600} textTransform="uppercase">
-                Active Pipeline
+                Open pipeline
               </Typography>
               <Typography variant="h5" fontWeight={700} sx={{ mt: 0.5 }}>
                 {formatMoney(summary?.totalPipelineAmount)}
               </Typography>
               <Typography variant="caption" color="text.secondary">
-                {summary?.totalOpenDeals || 0} open deals across active stages
+                {summary
+                  ? `${summary.totalOpenDeals} ${summary.totalOpenDeals === 1 ? 'open deal' : 'open deals'}`
+                  : 'Deal totals unavailable'}
               </Typography>
             </CardContent>
           </Card>
         </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <Card variant="outlined" sx={{ borderLeft: '4px solid #8b5cf6' }}>
+        <Grid item xs={6} sm={6} md={3}>
+          <Card variant="outlined">
             <CardContent sx={{ py: 1.5 }}>
               <Typography variant="caption" color="text.secondary" fontWeight={600} textTransform="uppercase">
-                Weighted Revenue Forecast
+                Expected revenue
               </Typography>
               <Typography variant="h5" fontWeight={700} sx={{ mt: 0.5 }}>
                 {formatMoney(summary?.totalWeightedAmount)}
               </Typography>
               <Typography variant="caption" color="text.secondary">
-                Probability-adjusted real expectations
+                Based on each deal's chance of closing
               </Typography>
             </CardContent>
           </Card>
         </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <Card variant="outlined" sx={{ borderLeft: '4px solid #10b981' }}>
+        <Grid item xs={6} sm={6} md={3}>
+          <Card variant="outlined">
             <CardContent sx={{ py: 1.5 }}>
               <Typography variant="caption" color="text.secondary" fontWeight={600} textTransform="uppercase">
-                Win Rate (All-Time)
+                Win rate
               </Typography>
               <Typography variant="h5" fontWeight={700} sx={{ mt: 0.5 }}>
-                {summary?.winRatePercentage || 0}%
+                {winRate.value}
               </Typography>
               <Typography variant="caption" color="text.secondary">
-                Ratio of closed-won deals to total closed
+                {winRate.description}
               </Typography>
             </CardContent>
           </Card>
         </Grid>
-        <Grid item xs={12} sm={6} md={3}>
-          <Card variant="outlined" sx={{ borderLeft: '4px solid #f59e0b' }}>
+        <Grid item xs={6} sm={6} md={3}>
+          <Card variant="outlined">
             <CardContent sx={{ py: 1.5 }}>
               <Typography variant="caption" color="text.secondary" fontWeight={600} textTransform="uppercase">
-                Convertible Inbound Leads
+                Ready leads
               </Typography>
               <Typography variant="h5" fontWeight={700} sx={{ mt: 0.5 }}>
-                {convertibleLeads.length}
+                {leadsAvailable ? convertibleLeads.length : '—'}
               </Typography>
               <Typography variant="caption" color="text.secondary">
-                Prospects ready for customer generation
+                Can become customers now
               </Typography>
             </CardContent>
           </Card>
@@ -283,25 +339,36 @@ export default function PipelineBoardPage() {
         <Box sx={{ display: 'flex', justifyContent: 'center', p: 8 }}>
           <CircularProgress />
         </Box>
+      ) : !opportunitiesAvailable ? (
+        <Box className="state-panel error-state" role="alert">
+          <Typography variant="h6">We couldn't load the deals</Typography>
+          <Typography variant="body2">Try again to see the pipeline.</Typography>
+          <Button
+            variant="outlined"
+            onClick={() => void oppsQuery.refetch()}
+            disabled={oppsQuery.isFetching}
+          >
+            Try again
+          </Button>
+        </Box>
       ) : (
-        <Grid container spacing={2} sx={{ overflowX: 'auto', minWidth: 1200 }}>
+        <Box className="pipeline-scroll" sx={{ overflowX: 'auto', pb: 1, width: '100%', minWidth: 0 }} tabIndex={0} aria-label="Pipeline stages, scroll horizontally for more stages">
+        <Box className="pipeline-board">
           {STAGES.map((stage) => {
             const opps = oppsByStage[stage.key] || [];
             const colAmount = opps.reduce((sum, o) => sum + Number(o.amount || 0), 0);
-            const colWeighted = opps.reduce(
-              (sum, o) => sum + (Number(o.amount || 0) * (Number(o.probability || stage.probability) / 100)),
-              0
-            );
+            const colWeighted = getStageExpectedAmount(opps, stage.probability);
 
             return (
-              <Grid item xs={2} key={stage.key}>
+              <Box key={stage.key} sx={{ width: 238 }}>
                 <Box
+                  className="pipeline-stage-surface"
                   sx={{
                     backgroundColor: 'rgba(0,0,0,0.02)',
                     borderRadius: 2,
                     p: 1.5,
-                    borderTop: `3px solid ${stage.color}`,
-                    minHeight: 500,
+                    border: '1px solid #d7e1e6',
+                    minHeight: { xs: 310, md: 420 },
                   }}
                 >
                   {/* Column Header */}
@@ -310,11 +377,11 @@ export default function PipelineBoardPage() {
                       {stage.label}
                     </Typography>
                     <Typography variant="caption" color="text.secondary">
-                      {opps.length} deals • {formatMoney(colAmount)}
+                      {opps.length} {opps.length === 1 ? 'deal' : 'deals'} • {formatMoney(colAmount)}
                     </Typography>
-                    {stage.probability > 0 && stage.probability < 100 && (
+                    {opps.length > 0 && stage.probability > 0 && stage.probability < 100 && (
                       <Typography variant="caption" display="block" color="text.secondary" sx={{ fontSize: '0.7rem' }}>
-                        Weighted: {formatMoney(colWeighted)} ({stage.probability}%)
+                        Expected: {formatMoney(colWeighted)}
                       </Typography>
                     )}
                   </Box>
@@ -326,8 +393,8 @@ export default function PipelineBoardPage() {
                         key={opp.id}
                         variant="outlined"
                         sx={{
-                          boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
-                          '&:hover': { boxShadow: '0 4px 6px rgba(0,0,0,0.1)' },
+                          boxShadow: 'none',
+                          '&:hover': { borderColor: '#9db4be', backgroundColor: '#fbfcfd' },
                         }}
                       >
                         <CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}>
@@ -358,7 +425,7 @@ export default function PipelineBoardPage() {
 
                           {/* Quick Action Buttons */}
                           <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 0.5, mt: 1.5 }}>
-                            <Tooltip title="View stage transition history">
+                            <Tooltip title="View deal history">
                               <IconButton
                                 size="small"
                                 onClick={() => { setHistoryOpp(opp); setHistoryDialog(true); }}
@@ -366,7 +433,7 @@ export default function PipelineBoardPage() {
                                 <HistoryOutlined fontSize="small" />
                               </IconButton>
                             </Tooltip>
-                            {stage.key !== 'ClosedWon' && stage.key !== 'ClosedLost' && (
+                            {canWrite && stage.key !== 'ClosedWon' && stage.key !== 'ClosedLost' && (
                               <Button
                                 size="small"
                                 variant="outlined"
@@ -383,31 +450,32 @@ export default function PipelineBoardPage() {
                     ))}
                     {opps.length === 0 && (
                       <Box sx={{ textAlign: 'center', py: 4, color: 'text.disabled' }}>
-                        <Typography variant="caption">No deals</Typography>
+                        <Typography variant="caption">No deals yet</Typography>
                       </Box>
                     )}
                   </Stack>
                 </Box>
-              </Grid>
+              </Box>
             );
           })}
-        </Grid>
+        </Box>
+        </Box>
       )}
 
       {/* Transition Modal Dialog */}
       <Dialog open={transitionDialog} onClose={resetTransitionForm} maxWidth="sm" fullWidth>
-        <DialogTitle>Advance Opportunity Stage</DialogTitle>
+        <DialogTitle>Move deal to another stage</DialogTitle>
         <DialogContent>
           <Box sx={{ mt: 1 }}>
             {formError && <Alert severity="error" sx={{ mb: 2 }}>{formError}</Alert>}
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              Moving <strong>{selectedOpp?.name}</strong> ({selectedOpp?.opportunityNumber})
+              Deal: <strong>{selectedOpp?.name}</strong> ({selectedOpp?.opportunityNumber})
             </Typography>
 
             <TextField
               select
               fullWidth
-              label="Target Stage"
+              label="New stage"
               value={targetStage}
               onChange={(e) => setTargetStage(e.target.value)}
               sx={{ mb: 2 }}
@@ -424,7 +492,7 @@ export default function PipelineBoardPage() {
                 select
                 fullWidth
                 required
-                label="Winning Factor (Mandatory for Closed Won)"
+                label="Why was this deal won?"
                 value={closeReason}
                 onChange={(e) => setCloseReason(e.target.value)}
                 sx={{ mb: 2 }}
@@ -441,7 +509,7 @@ export default function PipelineBoardPage() {
                   select
                   fullWidth
                   required
-                  label="Loss Factor (Mandatory for Closed Lost)"
+                  label="Why was this deal lost?"
                   value={closeReason}
                   onChange={(e) => setCloseReason(e.target.value)}
                   sx={{ mb: 2 }}
@@ -452,7 +520,7 @@ export default function PipelineBoardPage() {
                 </TextField>
                 <TextField
                   fullWidth
-                  label="Selected Competitor (if applicable)"
+                  label="Competitor (optional)"
                   value={competitorName}
                   onChange={(e) => setCompetitorName(e.target.value)}
                   sx={{ mb: 2 }}
@@ -464,7 +532,7 @@ export default function PipelineBoardPage() {
               fullWidth
               multiline
               rows={3}
-              label="Transition Notes / Justification"
+              label="Notes (optional)"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
             />
@@ -480,17 +548,17 @@ export default function PipelineBoardPage() {
             onClick={handleConfirmTransition}
             disabled={transitionMutation.isPending}
           >
-            {transitionMutation.isPending ? 'Committing...' : 'Confirm Stage Move'}
+            {transitionMutation.isPending ? 'Saving...' : 'Move deal'}
           </Button>
         </DialogActions>
       </Dialog>
 
       {/* Stage History Dialog */}
       <Dialog open={historyDialog} onClose={() => setHistoryDialog(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>Deal Stage Audit History</DialogTitle>
+        <DialogTitle>Deal history</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Immutable transition audit trail for <strong>{historyOpp?.name}</strong>
+            Recorded stage changes for <strong>{historyOpp?.name}</strong>
           </Typography>
           {historyQuery.isLoading ? (
             <CircularProgress />
@@ -517,7 +585,7 @@ export default function PipelineBoardPage() {
                 </Card>
               ))}
               {(!historyQuery.data?.data || historyQuery.data.data.length === 0) && (
-                <Typography variant="body2" color="text.secondary">No transitions recorded yet.</Typography>
+                <Typography variant="body2" color="text.secondary">No changes recorded yet.</Typography>
               )}
             </Stack>
           )}
@@ -529,23 +597,24 @@ export default function PipelineBoardPage() {
 
       {/* Convert Lead Dialog */}
       <Dialog open={convertDialog} onClose={() => setConvertDialog(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>Convert Prospect Lead into Customer</DialogTitle>
+        <DialogTitle>Convert lead</DialogTitle>
         <DialogContent>
           <Box sx={{ mt: 1 }}>
             {formError && <Alert severity="error" sx={{ mb: 2 }}>{formError}</Alert>}
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              Atomically generates a Customer/Account, Contact, and Opportunity in a single transaction.
+              This creates a customer, a main contact, and a deal together.
             </Typography>
 
             <TextField
               select
               fullWidth
               required
-              label="Select Inbound Lead"
+              label="Lead"
               value={selectedLead ? selectedLead.id : ''}
               onChange={(e) => {
                 const lead = convertibleLeads.find((l) => l.id === e.target.value);
                 setSelectedLead(lead || null);
+                setOpportunityAmount(lead?.estimatedValue ?? '');
               }}
               sx={{ mb: 2 }}
             >
@@ -554,12 +623,18 @@ export default function PipelineBoardPage() {
                   {lead.companyName || `${lead.firstName} ${lead.lastName}`} ({lead.leadNumber}) - {lead.status}
                 </MenuItem>
               ))}
+              {!leadsAvailable && (
+                <MenuItem disabled value="">Leads couldn't be loaded</MenuItem>
+              )}
+              {leadsAvailable && convertibleLeads.length === 0 && (
+                <MenuItem disabled value="">No leads ready to convert</MenuItem>
+              )}
             </TextField>
 
             <TextField
               select
               fullWidth
-              label="Customer Account Type"
+              label="Customer type"
               value={customerType}
               onChange={(e) => setCustomerType(e.target.value)}
               sx={{ mb: 2 }}
@@ -569,13 +644,25 @@ export default function PipelineBoardPage() {
               <MenuItem value="Enterprise">Enterprise</MenuItem>
             </TextField>
 
+            <TextField
+              fullWidth
+              required={createOppOnConvert}
+              type="number"
+              label="Deal value"
+              value={opportunityAmount}
+              onChange={(e) => setOpportunityAmount(e.target.value)}
+              inputProps={{ min: 0, step: '0.01' }}
+              helperText="Enter the deal value. CURE won't guess it."
+              sx={{ mb: 2 }}
+            />
+
             {selectedLead && (
               <Alert severity="info" sx={{ mt: 1 }}>
-                Will create Customer: <strong>{selectedLead.companyName || `${selectedLead.firstName} ${selectedLead.lastName}`}</strong>
+                Customer: <strong>{selectedLead.companyName || `${selectedLead.firstName} ${selectedLead.lastName}`}</strong>
                 <br />
-                Will link Primary Contact: <strong>{selectedLead.firstName} {selectedLead.lastName}</strong>
+                Main contact: <strong>{selectedLead.firstName} {selectedLead.lastName}</strong>
                 <br />
-                Will spawn Qualified Deal: <strong>{formatMoney(selectedLead.estimatedValue || 25000)}</strong>
+                Deal value: <strong>{opportunityAmount === '' ? 'Value needed' : formatMoney(Number(opportunityAmount))}</strong>
               </Alert>
             )}
           </Box>
@@ -588,12 +675,42 @@ export default function PipelineBoardPage() {
             variant="contained"
             color="primary"
             onClick={handleConvertLead}
-            disabled={!selectedLead || convertLeadMutation.isPending}
+            disabled={!selectedLead || (createOppOnConvert && opportunityAmount === '') || convertLeadMutation.isPending}
           >
-            {convertLeadMutation.isPending ? 'Converting...' : 'Execute Conversion'}
+            {convertLeadMutation.isPending ? 'Converting...' : 'Convert lead'}
           </Button>
         </DialogActions>
       </Dialog>
     </Box>
+  );
+}
+
+function getCollectionItems(response) {
+  const data = response?.data;
+  const items = Array.isArray(data) ? data : data?.items;
+  return Array.isArray(items) &&
+    items.every((item) => item !== null && typeof item === 'object')
+    ? items
+    : null;
+}
+
+function isValidOpportunity(opportunity) {
+  return (
+    typeof opportunity.id === 'string' &&
+    typeof opportunity.name === 'string' &&
+    typeof opportunity.stage === 'string' &&
+    (opportunity.amount == null || Number.isFinite(opportunity.amount)) &&
+    (opportunity.probability == null || Number.isFinite(opportunity.probability))
+  );
+}
+
+function isValidLead(lead) {
+  return (
+    typeof lead.id === 'string' &&
+    typeof lead.status === 'string' &&
+    typeof lead.firstName === 'string' &&
+    typeof lead.lastName === 'string' &&
+    (lead.companyName == null || typeof lead.companyName === 'string') &&
+    (lead.estimatedValue == null || Number.isFinite(lead.estimatedValue))
   );
 }

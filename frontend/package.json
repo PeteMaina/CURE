@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "webpack serve --mode development",
+    "test": "node --test tests/*.test.cjs",
     "build": "webpack --mode production",
     "build:dev": "webpack --mode development",
     "analyze": "webpack --mode production --json > dist/stats.json"
