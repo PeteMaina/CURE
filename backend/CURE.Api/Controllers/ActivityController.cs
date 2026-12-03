@@ -7,7 +7,6 @@ using Microsoft.AspNetCore.Mvc;
 
 [ApiController]
 [Authorize]
-[Route("api/v1")]
 public sealed class ActivityController(
     IActivityService activityService,
     IRequestContextAccessor requestContext) : ControllerBase

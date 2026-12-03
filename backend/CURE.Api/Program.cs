@@ -1,5 +1,7 @@
 using System.Security.Claims;
 using System.Text;
+using System.Threading.RateLimiting;
+using CURE.Api;
 using CURE.Application;
 using CURE.Application.Shared;
 using CURE.Infrastructure;
@@ -7,13 +9,19 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.IdentityModel.Tokens;
-using System.Threading.RateLimiting;
+using Microsoft.OpenApi;
 
 var builder = WebApplication.CreateBuilder(args);
 var isDevelopment = builder.Environment.IsDevelopment();
 var authority = builder.Configuration["Authentication:Authority"];
 var audience = builder.Configuration["Authentication:Audience"];
 var signingKey = builder.Configuration["Authentication:SigningKey"];
+var apiVersion = builder.Configuration.GetValue<int>("Api:Version");
+
+if (apiVersion < 1)
+{
+    throw new InvalidOperationException("Api:Version must be a positive integer.");
+}
 
 if (!isDevelopment && (string.IsNullOrWhiteSpace(authority) || string.IsNullOrWhiteSpace(audience)))
 {
@@ -31,9 +39,17 @@ builder.Services.AddCureApplication();
 builder.Services.AddCureInfrastructure(builder.Configuration);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<IRequestContextAccessor, HttpRequestContextAccessor>();
-builder.Services.AddControllers(options => options.Filters.Add<CURE.Api.Controllers.ApiExceptionFilter>());
+builder.Services.AddControllers(options =>
+{
+    options.Filters.Add<CURE.Api.Controllers.ApiExceptionFilter>();
+    options.Conventions.Add(new ApiVersionRouteConvention(apiVersion));
+});
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options =>
+{
+    var version = $"v{apiVersion}";
+    options.SwaggerDoc(version, new OpenApiInfo { Title = "CURE API", Version = version });
+});
 builder.Services
     .AddHealthChecks()
     .AddCheck<PostgresReadinessCheck>("postgres", tags: ["ready"]);
@@ -141,7 +157,11 @@ app.MapGet("/", () => Results.Ok(new { service = "CURE.Api", status = "running" 
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
-    app.UseSwaggerUI();
+    app.UseSwaggerUI(options =>
+    {
+        var version = $"v{apiVersion}";
+        options.SwaggerEndpoint($"/swagger/{version}/swagger.json", $"CURE API {version}");
+    });
 }
 app.MapControllers();
 app.Run();
@@ -325,17 +345,6 @@ public sealed class PostgresReadinessCheck(
             {
                 return HealthCheckResult.Unhealthy(
                     "The customer timeline view must execute with the caller's row-level security.");
-            }
-
-            command.CommandText = """
-                SELECT COALESCE(max(version), 0) >= 5
-                FROM cure_schema_migrations;
-                """;
-            var migrationsApplied = (bool?)await command.ExecuteScalarAsync(cancellationToken);
-            if (migrationsApplied != true)
-            {
-                return HealthCheckResult.Unhealthy(
-                    "The required database migrations have not been applied.");
             }
 
             return HealthCheckResult.Healthy("PostgreSQL is reachable.");

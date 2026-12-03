@@ -7,7 +7,6 @@ using Microsoft.AspNetCore.Mvc;
 
 [ApiController]
 [Authorize]
-[Route("api/v1")]
 public sealed class PipelineController(
     IPipelineService pipelineService,
     IRequestContextAccessor requestContext) : ControllerBase

@@ -19,7 +19,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\CURE.Application\CURE.Application.csproj" />
-    <ProjectReference Include="..\CURE.Infrastructure\CURE.Infrastructure.csproj" />
     <ProjectReference Include="..\CURE.Domain\CURE.Domain.csproj" />
   </ItemGroup>
 

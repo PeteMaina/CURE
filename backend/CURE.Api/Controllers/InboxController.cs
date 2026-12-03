@@ -7,7 +7,7 @@ namespace CURE.Api.Controllers;
 
 [ApiController]
 [Authorize]
-[Route("api/v1/inbox")]
+[Route("inbox")]
 public sealed class InboxController(IWorkspaceService workspace, IRequestContextAccessor requestContext) : ControllerBase
 {
     [HttpGet]

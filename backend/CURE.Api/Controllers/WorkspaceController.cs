@@ -7,7 +7,6 @@ namespace CURE.Api.Controllers;
 
 [ApiController]
 [Authorize]
-[Route("api/v1")]
 public sealed class WorkspaceController(IWorkspaceService workspace, IRequestContextAccessor requestContext) : ControllerBase
 {
     [HttpGet("home/dashboard")]

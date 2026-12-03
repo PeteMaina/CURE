@@ -15,7 +15,7 @@ public abstract class CoreController(ICoreCrmService service, IRequestContextAcc
     protected async Task<IActionResult> DeleteResource(string resource, Guid id, CancellationToken ct) { await service.DeleteAsync(Tenant, Actor, RequestId, resource, id, ct); return NoContent(); }
 }
 
-[ApiController, Authorize, Route("api/v1/organizations")]
+[ApiController, Authorize, Route("organizations")]
 public sealed class OrganizationsController(ICoreCrmService s, IRequestContextAccessor c) : CoreController(s, c)
 {
     [HttpGet] public async Task<IActionResult> List(string? search, int page = 1, int pageSize = 25, CancellationToken ct = default) => Ok(Page(await s.ListOrganizationsAsync(Tenant, new PageQuery(search, page, pageSize), ct)));
@@ -25,7 +25,7 @@ public sealed class OrganizationsController(ICoreCrmService s, IRequestContextAc
     [Authorize(Policy = "ContactWrite"), HttpDelete("{id:guid}")] public Task<IActionResult> Delete(Guid id, CancellationToken ct) => DeleteResource("organizations", id, ct);
 }
 
-[ApiController, Authorize, Route("api/v1/contacts")]
+[ApiController, Authorize, Route("contacts")]
 public sealed class ContactsController(ICoreCrmService s, IRequestContextAccessor c) : CoreController(s, c)
 {
     [HttpGet] public async Task<IActionResult> List(string? search, int page = 1, int pageSize = 25, CancellationToken ct = default) => Ok(Page(await s.ListContactsAsync(Tenant, new PageQuery(search, page, pageSize), ct)));
@@ -35,7 +35,7 @@ public sealed class ContactsController(ICoreCrmService s, IRequestContextAccesso
     [Authorize(Policy = "ContactWrite"), HttpDelete("{id:guid}")] public Task<IActionResult> Delete(Guid id, CancellationToken ct) => DeleteResource("contacts", id, ct);
 }
 
-[ApiController, Authorize, Route("api/v1/leads")]
+[ApiController, Authorize, Route("leads")]
 public sealed class LeadsController(ICoreCrmService s, IRequestContextAccessor c) : CoreController(s, c)
 {
     [HttpGet] public async Task<IActionResult> List(string? search, int page = 1, int pageSize = 25, CancellationToken ct = default) => Ok(Page(await s.ListLeadsAsync(Tenant, new PageQuery(search, page, pageSize), ct)));
@@ -45,7 +45,7 @@ public sealed class LeadsController(ICoreCrmService s, IRequestContextAccessor c
     [Authorize(Policy = "SalesWrite"), HttpDelete("{id:guid}")] public Task<IActionResult> Delete(Guid id, CancellationToken ct) => DeleteResource("leads", id, ct);
 }
 
-[ApiController, Authorize, Route("api/v1/opportunities")]
+[ApiController, Authorize, Route("opportunities")]
 public sealed class OpportunitiesController(ICoreCrmService s, IRequestContextAccessor c) : CoreController(s, c)
 {
     [HttpGet] public async Task<IActionResult> List(string? search, int page = 1, int pageSize = 25, CancellationToken ct = default) => Ok(Page(await s.ListOpportunitiesAsync(Tenant, new PageQuery(search, page, pageSize), ct)));
@@ -55,7 +55,7 @@ public sealed class OpportunitiesController(ICoreCrmService s, IRequestContextAc
     [Authorize(Policy = "SalesWrite"), HttpDelete("{id:guid}")] public Task<IActionResult> Delete(Guid id, CancellationToken ct) => DeleteResource("opportunities", id, ct);
 }
 
-[ApiController, Authorize, Route("api/v1/activities")]
+[ApiController, Authorize, Route("activities")]
 public sealed class ActivitiesController(ICoreCrmService s, IRequestContextAccessor c) : CoreController(s, c)
 {
     [HttpGet] public async Task<IActionResult> List(string? search, int page = 1, int pageSize = 25, CancellationToken ct = default) => Ok(Page(await s.ListActivitiesAsync(Tenant, new PageQuery(search, page, pageSize), ct)));
@@ -65,7 +65,7 @@ public sealed class ActivitiesController(ICoreCrmService s, IRequestContextAcces
     [Authorize(Policy = "ActivityWrite"), HttpDelete("{id:guid}")] public Task<IActionResult> Delete(Guid id, CancellationToken ct) => DeleteResource("activities", id, ct);
 }
 
-[ApiController, Authorize, Route("api/v1/cases")]
+[ApiController, Authorize, Route("cases")]
 public sealed class CasesController(ICoreCrmService s, IRequestContextAccessor c) : CoreController(s, c)
 {
     [HttpGet] public async Task<IActionResult> List(string? search, int page = 1, int pageSize = 25, CancellationToken ct = default) => Ok(Page(await s.ListCasesAsync(Tenant, new PageQuery(search, page, pageSize), ct)));
@@ -75,7 +75,7 @@ public sealed class CasesController(ICoreCrmService s, IRequestContextAccessor c
     [Authorize(Policy = "CaseWrite"), HttpDelete("{id:guid}")] public Task<IActionResult> Delete(Guid id, CancellationToken ct) => DeleteResource("cases", id, ct);
 }
 
-[ApiController, Authorize, Route("api/v1/saved-views")]
+[ApiController, Authorize, Route("saved-views")]
 public sealed class SavedViewsController(ICoreCrmService s, IRequestContextAccessor c) : CoreController(s, c)
 {
     [HttpGet] public async Task<IActionResult> List(string? search, int page = 1, int pageSize = 25, CancellationToken ct = default) => Ok(Page(await s.ListSavedViewsAsync(Tenant, new PageQuery(search, page, pageSize), ct)));

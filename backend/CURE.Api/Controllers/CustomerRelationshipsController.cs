@@ -7,7 +7,7 @@ namespace CURE.Api.Controllers;
 
 [ApiController]
 [Authorize]
-[Route("api/v1/customers/{customerId:guid}")]
+[Route("customers/{customerId:guid}")]
 public sealed class CustomerRelationshipsController(
     IWorkspaceService workspace,
     IRequestContextAccessor requestContext) : ControllerBase

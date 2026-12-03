@@ -1,7 +1,4 @@
-using CURE.Infrastructure;
-
 var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddCureInfrastructure(builder.Configuration);
 builder.Services.AddHostedService<WorkerHeartbeat>();
 var host = builder.Build();
 await host.RunAsync();

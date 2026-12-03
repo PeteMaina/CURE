@@ -3,15 +3,17 @@
   <!--
     Integration tests — require a real PostgreSQL instance.
 
-    These cover the guarantees that cannot be proven without the database:
-    tenant isolation under Row-Level Security, unique constraints, concurrency
-    conflicts and transactional rollback.
+    Database-backed tests cover guarantees that cannot be proven without
+    PostgreSQL: tenant isolation under Row-Level Security, unique constraints,
+    concurrency conflicts and transactional rollback. API route-version tests
+    are database-independent and always run.
 
-    They are written to SKIP with an explicit message unless both
+    Database-backed tests SKIP with an explicit message unless both
     CURE_TEST_POSTGRES_ADMIN_CONNECTION and CURE_TEST_POSTGRES_APP_CONNECTION
     are set, so `dotnet test` stays green on a bare checkout. A skipped
     isolation test is reported as skipped — never as a pass. Run
-    `docker compose up -d postgres`, initialize the schema through the API, and
+    `docker compose up -d postgres`, run the Evolution migrator from the
+    configured CURE_EVOLUTION_ROOT checkout, and
     provide separate migration/admin and restricted runtime connection strings.
   -->
 
@@ -23,6 +25,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.9.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.0" />
@@ -32,6 +38,7 @@
     <ProjectReference Include="..\..\backend\CURE.Domain\CURE.Domain.csproj" />
     <ProjectReference Include="..\..\backend\CURE.Application\CURE.Application.csproj" />
     <ProjectReference Include="..\..\backend\CURE.Infrastructure\CURE.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\backend\CURE.Api\CURE.Api.csproj" />
   </ItemGroup>
 
 </Project>

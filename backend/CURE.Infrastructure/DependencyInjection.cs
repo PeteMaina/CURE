@@ -6,7 +6,6 @@ using CURE.Application.Workspace;
 using CURE.Infrastructure.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 
 namespace CURE.Infrastructure;
 
@@ -17,11 +16,7 @@ public static class DependencyInjection
         services.AddOptions<DatabaseOptions>()
             .Bind(configuration.GetSection(DatabaseOptions.SectionName))
             .Validate(options => !string.IsNullOrWhiteSpace(options.ConnectionString),
-                "Database:ConnectionString must be configured.")
-            .Validate(options => !string.IsNullOrWhiteSpace(options.MigrationConnectionString),
-                "Database:MigrationConnectionString must be configured.")
-            .Validate(options => !string.IsNullOrWhiteSpace(options.RuntimeRoleName),
-                "Database:RuntimeRoleName must identify the non-owner application role.")
+                "Database:ConnectionString must identify the restricted application role.")
             .ValidateOnStart();
         services.AddSingleton<PostgresConnectionFactory>();
         services.AddScoped<ICustomerStore, PostgresCustomerStore>();
@@ -29,7 +24,6 @@ public static class DependencyInjection
         services.AddScoped<IPipelineStore, PostgresPipelineStore>();
         services.AddScoped<IWorkspaceStore, PostgresWorkspaceStore>();
         services.AddScoped<IActivityStore, PostgresActivityStore>();
-        services.AddHostedService<DatabaseInitializer>();
         return services;
     }
 }

@@ -7,7 +7,7 @@ namespace CURE.Api.Controllers;
 
 [ApiController]
 [Authorize]
-[Route("api/v1/customers")]
+[Route("customers")]
 public sealed class CustomersController(ICustomerService customers, IRequestContextAccessor requestContext) : ControllerBase
 {
     [HttpGet]

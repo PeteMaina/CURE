@@ -8,7 +8,7 @@ using Microsoft.IdentityModel.Tokens;
 namespace CURE.Api.Controllers;
 
 [ApiController]
-[Route("api/v1/auth")]
+[Route("auth")]
 public sealed class AuthController(IConfiguration configuration, IWebHostEnvironment environment) : ControllerBase
 {
     [AllowAnonymous]
