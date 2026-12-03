@@ -20,7 +20,7 @@ const ACTIVITY_TYPES = [
 /**
  * LogActivityModal
  *
- * Thin form wired to POST /api/v1/activities.
+ * Thin form wired to the versioned activities endpoint.
  * Accepts defaultType so the quick-log buttons pre-select the right type.
  */
 export default function LogActivityModal({

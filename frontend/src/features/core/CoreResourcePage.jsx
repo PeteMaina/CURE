@@ -9,10 +9,13 @@ import {
 } from "@mui/icons-material";
 import { useSearchParams } from "react-router-dom";
 import { coreApi } from "../../services/api";
+import { useSession } from "../../app/SessionContext";
+import useDialogFocus from "../../hooks/useDialogFocus";
 
 const resources = {
   organizations: {
     title: "Organizations",
+    policy: "ContactWrite",
     eyebrow: "Organization records",
     fields: [
       ["name", "Name", "text", true],
@@ -28,6 +31,7 @@ const resources = {
   },
   contacts: {
     title: "Contacts",
+    policy: "ContactWrite",
     eyebrow: "Relationship people",
     fields: [
       ["firstName", "First name", "text", true],
@@ -46,6 +50,7 @@ const resources = {
   },
   leads: {
     title: "Leads",
+    policy: "SalesWrite",
     eyebrow: "Lead management",
     fields: [
       ["firstName", "First name", "text", true],
@@ -73,6 +78,7 @@ const resources = {
   },
   opportunities: {
     title: "Opportunities",
+    policy: "SalesWrite",
     eyebrow: "Commercial pipeline",
     fields: [
       ["name", "Name", "text", true],
@@ -98,6 +104,7 @@ const resources = {
   },
   activities: {
     title: "Activities",
+    policy: "ActivityWrite",
     eyebrow: "Customer activity",
     fields: [
       ["type", "Type", "text", true],
@@ -116,6 +123,7 @@ const resources = {
   },
   cases: {
     title: "Cases",
+    policy: "CaseWrite",
     eyebrow: "Customer service",
     fields: [
       ["subject", "Subject", "text", true],
@@ -132,11 +140,12 @@ const resources = {
   },
   "saved-views": {
     title: "Saved views",
+    policy: null,
     eyebrow: "Personal workspace",
     fields: [
       ["name", "Name", "text", true],
       ["resourceType", "Resource type", "text", true],
-      ["configurationJson", "Configuration JSON", "text", true],
+      ["configurationJson", "View settings (JSON)", "text", true],
     ],
     columns: [
       ["name", "Name"],
@@ -149,6 +158,8 @@ const resources = {
 
 export default function CoreResourcePage({ resource }) {
   const config = resources[resource];
+  const { can } = useSession();
+  const canWrite = !config.policy || can(config.policy);
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState(searchParams.get("search") || "");
@@ -157,7 +168,7 @@ export default function CoreResourcePage({ resource }) {
   useEffect(() => {
     setSearch(searchParams.get("search") || "");
     setPage(Math.max(1, Number(searchParams.get("page") || "1")));
-    if (searchParams.get("create") === "1") {
+    if (searchParams.get("create") === "1" && canWrite) {
       const initial = { ...config.initial };
       if (resource === "activities" && searchParams.has("customerId")) {
         initial.customerId = searchParams.get("customerId");
@@ -168,7 +179,7 @@ export default function CoreResourcePage({ resource }) {
       next.delete("customerId");
       setSearchParams(next, { replace: true });
     }
-  }, [config.initial, resource, searchParams, setSearchParams]);
+  }, [canWrite, config.initial, resource, searchParams, setSearchParams]);
   const query = useQuery({
     queryKey: [resource, search, page],
     queryFn: () =>
@@ -213,18 +224,17 @@ export default function CoreResourcePage({ resource }) {
     <div className="page">
       <div className="page-heading">
         <div>
-          <p className="eyebrow">{config.eyebrow}</p>
           <h1>{config.title}</h1>
           <p className="page-subtitle">
-            Authorized records for your workspace.
+            {config.eyebrow}. Records visible in your current workspace.
           </p>
         </div>
-        <button
+        {canWrite && <button
           className="button button-primary"
           onClick={() => setEditing({ ...config.initial })}
         >
           <AddOutlined /> Create {config.title.slice(0, -1)}
-        </button>
+        </button>}
       </div>
       <div className="toolbar">
         <label className="search-field">
@@ -251,7 +261,7 @@ export default function CoreResourcePage({ resource }) {
           <div className="skeleton-row" />
         </div>
       ) : query.isError ? (
-        <div className="state-panel error-state">
+        <div className="state-panel error-state" role="alert">
           <h2>{config.title} are unavailable</h2>
           <p>{query.error.message}</p>
           <button
@@ -283,14 +293,14 @@ export default function CoreResourcePage({ resource }) {
                     </td>
                   ))}
                   <td>
-                    <button
+                    {canWrite && <button
                       className="icon-button"
                       onClick={() => setEditing({ ...row })}
                       aria-label={`Edit ${config.title.slice(0, -1)}`}
                     >
                       <EditOutlined />
-                    </button>
-                    <button
+                    </button>}
+                    {canWrite && <button
                       className="icon-button danger-icon"
                       onClick={() =>
                         window.confirm(
@@ -300,7 +310,7 @@ export default function CoreResourcePage({ resource }) {
                       aria-label={`Delete ${config.title.slice(0, -1)}`}
                     >
                       ×
-                    </button>
+                    </button>}
                   </td>
                 </tr>
               ))}
@@ -333,15 +343,15 @@ export default function CoreResourcePage({ resource }) {
             Create a record to begin tracking this part of the customer
             relationship.
           </p>
-          <button
+          {canWrite && <button
             className="button button-primary"
             onClick={() => setEditing({ ...config.initial })}
           >
             <AddOutlined /> Create record
-          </button>
+          </button>}
         </div>
       )}
-      {editing && (
+      {editing && canWrite && (
         <ResourceForm
           config={config}
           value={editing}
@@ -369,6 +379,7 @@ function ResourceForm({
   isSubmitting,
   error,
 }) {
+  const dialogRef = useDialogFocus(true, onClose);
   const [form, setForm] = useState(() => ({
     ...value,
     ...(value.scheduledAt
@@ -391,11 +402,10 @@ function ResourceForm({
         onClick={onClose}
         aria-label="Close form"
       />
-      <aside className="form-drawer" role="dialog" aria-modal="true">
+      <aside className="form-drawer" role="dialog" aria-modal="true" aria-labelledby="resource-form-title" ref={dialogRef}>
         <div className="drawer-header">
           <div>
-            <p className="eyebrow">{value.id ? "Edit record" : "New record"}</p>
-            <h2>
+            <h2 id="resource-form-title">
               {value.id
                 ? `Edit ${config.title.slice(0, -1)}`
                 : `Create ${config.title.slice(0, -1)}`}
@@ -412,19 +422,30 @@ function ResourceForm({
             onSubmit(form);
           }}
         >
-          {config.fields.map(([name, label, type, required]) => (
-            <label key={name}>
-              {label}
-              {required && <span aria-hidden="true">*</span>}
-              <input
-                name={name}
-                type={type}
-                required={required}
-                value={form[name] ?? ""}
-                onChange={update}
-              />
-            </label>
-          ))}
+          {config.fields.map(([name, label, type, required]) => {
+            const field = (
+              <label key={name}>
+                {label}
+                {required && <span aria-hidden="true">*</span>}
+                <input
+                  name={name}
+                  type={type}
+                  required={required}
+                  value={form[name] ?? ""}
+                  onChange={update}
+                />
+              </label>
+            );
+
+            return name === "configurationJson" ? (
+              <details key={name} className="advanced-form-settings">
+                <summary>Advanced settings</summary>
+                {field}
+              </details>
+            ) : (
+              field
+            );
+          })}
           {error && (
             <div className="inline-error" role="alert">
               {error.message}

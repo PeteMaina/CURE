@@ -61,7 +61,6 @@ export default function InboxPage() {
     <div className="page">
       <div className="page-heading">
         <div>
-          <p className="eyebrow">Workspace attention</p>
           <h1>Inbox</h1>
           <p className="page-subtitle">
             Due activities and open cases from recorded workspace data. Signals,
@@ -144,13 +143,13 @@ export default function InboxPage() {
                     <Icon />
                   </span>
                   <div className="attention-item-copy">
-                    <p className="eyebrow">
+                    <h2>{item.title}</h2>
+                    <p className="record-meta">
                       {item.category}
                       {item.priority ? ` · ${item.priority}` : ""}
                       {isOverdue ? " · Overdue" : ""}
                       {item.isRead ? " · Reviewed" : ""}
                     </p>
-                    <h2>{item.title}</h2>
                     <p>
                       {item.description || `Current status: ${item.status}`}
                       {item.customerName && item.customerId ? (

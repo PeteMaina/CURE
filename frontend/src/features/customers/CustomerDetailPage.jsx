@@ -10,8 +10,9 @@ import {
   RefreshOutlined,
   SupportAgentOutlined,
 } from "@mui/icons-material";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { coreApi, customerApi } from "../../services/api";
+import { useSession } from "../../app/SessionContext";
 import CustomerForm from "./CustomerForm";
 import ActivityFeedWidget from "../inbox/ActivityFeedWidget";
 
@@ -28,8 +29,15 @@ export default function CustomerDetailPage() {
   const { customerId } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { can } = useSession();
+  const canEditCustomer = can("CustomerWrite");
+  const canEditRelationships = can("ContactWrite");
+  const [searchParams, setSearchParams] = useSearchParams();
   const [editing, setEditing] = useState(false);
-  const [activeTab, setActiveTab] = useState("overview");
+  const requestedTab = searchParams.get("tab");
+  const [activeTab, setActiveTab] = useState(
+    tabs.some((tab) => tab.id === requestedTab) ? requestedTab : "overview",
+  );
   const [contactToLink, setContactToLink] = useState("");
   const [contactSearch, setContactSearch] = useState("");
 
@@ -118,7 +126,6 @@ export default function CustomerDetailPage() {
             <BusinessOutlined />
           </span>
           <div>
-            <p className="eyebrow">Customer</p>
             <h1>{customer.name}</h1>
             <p className="page-subtitle">
               {customer.type}
@@ -127,14 +134,14 @@ export default function CustomerDetailPage() {
           </div>
         </div>
         <div className="customer-detail-actions">
-          <button
+          {canEditCustomer && <button
             className="button button-secondary"
             onClick={() =>
               navigate(`/activities?create=1&customerId=${customer.id}`)
             }
           >
             <AddOutlined /> Add activity
-          </button>
+          </button>}
           <button
             className="button button-secondary"
             onClick={() => setEditing(true)}
@@ -161,7 +168,13 @@ export default function CustomerDetailPage() {
             role="tab"
             aria-selected={activeTab === tab.id}
             aria-controls="customer-tab-panel"
-            onClick={() => setActiveTab(tab.id)}
+            onClick={() => {
+              setActiveTab(tab.id);
+              const next = new URLSearchParams(searchParams);
+              if (tab.id === "overview") next.delete("tab");
+              else next.set("tab", tab.id);
+              setSearchParams(next, { replace: true });
+            }}
           >
             {tab.label}
           </button>
@@ -191,6 +204,7 @@ export default function CustomerDetailPage() {
             onLink={() => linkMutation.mutate(contactToLink)}
             onUnlink={(contactId) => unlinkMutation.mutate(contactId)}
             isSubmitting={linkMutation.isPending || unlinkMutation.isPending}
+            canWrite={canEditRelationships}
           />
         )}
         {activeTab === "opportunities" && (
@@ -214,7 +228,7 @@ export default function CustomerDetailPage() {
           </div>
         )}
 
-      {editing && (
+      {editing && canEditCustomer && (
         <CustomerForm
           customer={customer}
           onClose={() => setEditing(false)}
@@ -229,7 +243,6 @@ export default function CustomerDetailPage() {
 function Overview({ view, customer }) {
   return (
     <>
-      <p className="eyebrow">Relationship context</p>
       <h2>{customer.name}</h2>
       <p className="panel-intro">
         This view combines linked records and recorded audit changes. Health,
@@ -263,7 +276,6 @@ function Overview({ view, customer }) {
 function Timeline({ entries }) {
   return (
     <>
-      <p className="eyebrow">Audit-backed history</p>
       <h2>Timeline</h2>
       <p className="panel-intro">
         Events shown here come from recorded audit changes. This is not yet a
@@ -307,16 +319,16 @@ function Contacts({
   onLink,
   onUnlink,
   isSubmitting,
+  canWrite,
 }) {
   return (
     <>
       <div className="panel-heading">
         <div>
-          <p className="eyebrow">Relationship network</p>
           <h2>Contacts</h2>
         </div>
       </div>
-      <form
+      {canWrite && <form
         className="inline-create-form"
         onSubmit={(event) => {
           event.preventDefault();
@@ -356,7 +368,7 @@ function Contacts({
         >
           <AddOutlined /> Link contact
         </button>
-      </form>
+      </form>}
       {contacts.length ? (
         <>
           <div className="related-record-list">
@@ -375,7 +387,7 @@ function Contacts({
                       .join(" · ") || "No contact details recorded"}
                   </p>
                 </div>
-                <button
+                {canWrite && <button
                   className="icon-button danger-icon"
                   type="button"
                   aria-label={`Unlink ${contact.firstName} ${contact.lastName}`}
@@ -383,7 +395,7 @@ function Contacts({
                   onClick={() => onUnlink(contact.id)}
                 >
                   <CloseOutlined />
-                </button>
+                </button>}
               </article>
             ))}
           </div>
@@ -468,10 +480,9 @@ function Activities({ items, total }) {
   );
 }
 
-function RelatedRecords({ eyebrow, title, items, total, empty, render }) {
+function RelatedRecords({ title, items, total, empty, render }) {
   return (
     <>
-      <p className="eyebrow">{eyebrow}</p>
       <h2>{title}</h2>
       {items.length ? (
         <>
