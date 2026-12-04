@@ -44,7 +44,7 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
             cancellationToken: ct));
 
         // The lock makes lookup-then-insert safe for concurrent retries with the same key.
-        var existing = await conn.QuerySingleOrDefaultAsync<ActivityDto>(
+        var existing = await conn.QueryRecordSingleOrDefaultAsync<ActivityDto>(
             new CommandDefinition(
                 """
                 SELECT a.id AS Id, a.tenant_id AS TenantId, a.activity_type AS Type,
@@ -294,10 +294,10 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
             LIMIT @Limit;
             """;
 
-        var rows = (await conn.QueryAsync<TimelineEntryDto>(
+        var rows = await conn.QueryRecordsAsync<TimelineEntryDto>(
             new CommandDefinition(sql,
                 new { TenantId = tenantId, CustomerId = customerId, Before = before, BeforeEntryId = beforeEntryId, Limit = limit + 1 },
-                cancellationToken: ct))).ToList();
+                cancellationToken: ct));
 
         var hasMore = rows.Count > limit;
         var entries = (hasMore ? rows.Take(limit) : rows).ToList();
@@ -321,16 +321,21 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
     {
         const string sql =
             """
-            SELECT id, tenant_id, activity_type, status, subject, notes,
-                   scheduled_at, completed_at, duration_minutes, outcome,
-                   linked_customer_id, linked_contact_id, linked_opportunity_id,
-                   owner_id, created_at, created_by, updated_at, updated_by, version
+            SELECT id AS Id, tenant_id AS TenantId, activity_type AS ActivityType,
+                   status AS Status, subject AS Subject, notes AS Notes,
+                   scheduled_at AS ScheduledAt, completed_at AS CompletedAt,
+                   duration_minutes AS DurationMinutes, outcome AS Outcome,
+                   linked_customer_id AS LinkedCustomerId,
+                   linked_contact_id AS LinkedContactId,
+                   owner_id AS OwnerId, created_at AS CreatedAt,
+                   created_by AS CreatedBy, updated_at AS UpdatedAt,
+                   updated_by AS UpdatedBy, version AS Version
             FROM activities
             WHERE id = @Id AND tenant_id = @TenantId
             FOR UPDATE;
             """;
 
-        var row = await conn.QuerySingleOrDefaultAsync<dynamic>(
+        var row = await conn.QueryRecordSingleOrDefaultAsync<ActivityPersistenceRow>(
             new CommandDefinition(sql, new { Id = activityId, TenantId = tenantId },
                 transaction: tx, cancellationToken: ct));
 
@@ -340,25 +345,25 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
         }
 
         return Activity.Reconstitute(
-            id:                  (Guid)row.id,
-            tenantId:            (Guid)row.tenant_id,
-            type:                Enum.Parse<ActivityType>((string)row.activity_type),
-            status:              Enum.Parse<ActivityStatus>((string)row.status),
-            subject:             (string)row.subject,
-            notes:               (string?)row.notes,
-            scheduledAt:         (DateTimeOffset?)row.scheduled_at,
-            completedAt:         (DateTimeOffset?)row.completed_at,
-            durationMinutes:     (int?)row.duration_minutes,
-            outcome:             (string?)row.outcome,
-            linkedCustomerId:    (Guid?)row.linked_customer_id,
-            linkedContactId:     (Guid?)row.linked_contact_id,
-            linkedOpportunityId: (Guid?)row.linked_opportunity_id,
-            ownerId:             (Guid)row.owner_id,
-            createdAt:           (DateTimeOffset)row.created_at,
-            createdBy:           (Guid)row.created_by,
-            updatedAt:           (DateTimeOffset)row.updated_at,
-            updatedBy:           (Guid)row.updated_by,
-            version:             (int)row.version);
+            id:                  row.Id,
+            tenantId:            row.TenantId,
+            type:                Enum.Parse<ActivityType>(row.ActivityType),
+            status:              Enum.Parse<ActivityStatus>(row.Status),
+            subject:             row.Subject,
+            notes:               row.Notes,
+            scheduledAt:         row.ScheduledAt,
+            completedAt:         row.CompletedAt,
+            durationMinutes:     row.DurationMinutes,
+            outcome:             row.Outcome,
+            linkedCustomerId:    row.LinkedCustomerId,
+            linkedContactId:     row.LinkedContactId,
+            linkedOpportunityId: row.LinkedOpportunityId,
+            ownerId:             row.OwnerId,
+            createdAt:           row.CreatedAt,
+            createdBy:           row.CreatedBy,
+            updatedAt:           row.UpdatedAt,
+            updatedBy:           row.UpdatedBy,
+            version:             row.Version);
     }
 
     private static async Task<ActivityDto> FetchByIdAsync(
@@ -384,7 +389,7 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
             WHERE id = @Id AND tenant_id = @TenantId;
             """;
 
-        return await conn.QuerySingleAsync<ActivityDto>(
+        return await conn.QueryRecordSingleAsync<ActivityDto>(
             new CommandDefinition(sql, new { Id = activityId, TenantId = tenantId },
                 transaction: tx, cancellationToken: ct));
     }
@@ -425,4 +430,25 @@ public sealed class PostgresActivityStore(PostgresConnectionFactory connectionFa
             Payload       = payload,
         }, transaction: tx, cancellationToken: ct));
     }
+
+    private sealed record ActivityPersistenceRow(
+        Guid Id,
+        Guid TenantId,
+        string ActivityType,
+        string Status,
+        string Subject,
+        string? Notes,
+        DateTimeOffset? ScheduledAt,
+        DateTimeOffset? CompletedAt,
+        int? DurationMinutes,
+        string? Outcome,
+        Guid? LinkedCustomerId,
+        Guid? LinkedContactId,
+        Guid? LinkedOpportunityId,
+        Guid OwnerId,
+        DateTimeOffset CreatedAt,
+        Guid CreatedBy,
+        DateTimeOffset UpdatedAt,
+        Guid UpdatedBy,
+        int Version);
 }
