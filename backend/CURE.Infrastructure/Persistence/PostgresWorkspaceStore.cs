@@ -86,8 +86,8 @@ public sealed class PostgresWorkspaceStore(PostgresConnectionFactory factory) : 
 
         var userName = await grid.ReadSingleOrDefaultAsync<string>() ?? "there";
         var counts = await grid.ReadSingleAsync<WorkspaceCounts>();
-        var recentCustomers = (await grid.ReadAsync<CustomerListItem>()).AsList();
-        var recentActivities = (await grid.ReadAsync<WorkspaceActivity>()).AsList();
+        var recentCustomers = await grid.ReadRecordsAsync<CustomerListItem>();
+        var recentActivities = await grid.ReadRecordsAsync<WorkspaceActivity>();
         var inbox = await GetInboxPageAsync(db, tenantId, userId, null, 1, 6, ct);
 
         return new HomeDashboard(
@@ -151,7 +151,7 @@ public sealed class PostgresWorkspaceStore(PostgresConnectionFactory factory) : 
             new { TenantId = tenantId, UserId = userId, Category = category, Offset = offset, PageSize = pageSize },
             cancellationToken: ct));
 
-        var rows = (await grid.ReadAsync<InboxRow>()).AsList();
+        var rows = await grid.ReadRecordsAsync<InboxRow>();
         var counts = await grid.ReadSingleAsync<InboxCounts>();
         var items = rows.Select(row => new InboxItem(
             row.EntityType,
@@ -179,7 +179,7 @@ public sealed class PostgresWorkspaceStore(PostgresConnectionFactory factory) : 
     public async Task<Customer360View?> GetCustomer360Async(Guid tenantId, Guid customerId, CancellationToken ct)
     {
         await using var db = await factory.OpenForTenantAsync(tenantId, ct);
-        var customer = await db.QuerySingleOrDefaultAsync<CustomerDetail>(new CommandDefinition(
+        var customer = await db.QueryRecordSingleOrDefaultAsync<CustomerDetail>(new CommandDefinition(
             """
             SELECT id AS Id, name AS Name, customer_type AS Type, industry AS Industry, email AS Email,
                    phone AS Phone, owner_id AS OwnerId, created_at AS CreatedAt, updated_at AS UpdatedAt, version AS Version
@@ -194,7 +194,7 @@ public sealed class PostgresWorkspaceStore(PostgresConnectionFactory factory) : 
             return null;
         }
 
-        var contacts = (await db.QueryAsync<CustomerContactView>(new CommandDefinition(
+        var contacts = await db.QueryRecordsAsync<CustomerContactView>(new CommandDefinition(
             """
             SELECT c.id AS Id, c.first_name AS FirstName, c.last_name AS LastName,
                    c.email AS Email, c.phone AS Phone, c.role AS Role, link.linked_at AS LinkedAt
@@ -205,9 +205,9 @@ public sealed class PostgresWorkspaceStore(PostgresConnectionFactory factory) : 
             LIMIT 100;
             """,
             new { TenantId = tenantId, CustomerId = customerId },
-            cancellationToken: ct))).AsList();
+            cancellationToken: ct));
 
-        var opportunities = (await db.QueryAsync<RelatedOpportunityView>(new CommandDefinition(
+        var opportunities = await db.QueryRecordsAsync<RelatedOpportunityView>(new CommandDefinition(
             """
             SELECT id AS Id, opportunity_number AS OpportunityNumber, name AS Name,
                    stage AS Stage, amount AS Amount, currency AS Currency,
@@ -218,9 +218,9 @@ public sealed class PostgresWorkspaceStore(PostgresConnectionFactory factory) : 
             LIMIT 100;
             """,
             new { TenantId = tenantId, CustomerId = customerId },
-            cancellationToken: ct))).AsList();
+            cancellationToken: ct));
 
-        var cases = (await db.QueryAsync<RelatedCaseView>(new CommandDefinition(
+        var cases = await db.QueryRecordsAsync<RelatedCaseView>(new CommandDefinition(
             """
             SELECT id AS Id, case_number AS CaseNumber, subject AS Subject,
                    priority AS Priority, status AS Status, updated_at AS UpdatedAt
@@ -230,9 +230,9 @@ public sealed class PostgresWorkspaceStore(PostgresConnectionFactory factory) : 
             LIMIT 100;
             """,
             new { TenantId = tenantId, CustomerId = customerId },
-            cancellationToken: ct))).AsList();
+            cancellationToken: ct));
 
-        var activities = (await db.QueryAsync<RelatedActivityView>(new CommandDefinition(
+        var activities = await db.QueryRecordsAsync<RelatedActivityView>(new CommandDefinition(
             """
             SELECT id AS Id, type AS Type, subject AS Subject, description AS Description,
                    status AS Status, scheduled_at AS ScheduledAt, updated_at AS UpdatedAt
@@ -242,7 +242,7 @@ public sealed class PostgresWorkspaceStore(PostgresConnectionFactory factory) : 
             LIMIT 100;
             """,
             new { TenantId = tenantId, CustomerId = customerId },
-            cancellationToken: ct))).AsList();
+            cancellationToken: ct));
 
         var metrics = await db.QuerySingleAsync<Customer360MetricRow>(new CommandDefinition(
             """
@@ -262,7 +262,7 @@ public sealed class PostgresWorkspaceStore(PostgresConnectionFactory factory) : 
             new { TenantId = tenantId, CustomerId = customerId },
             cancellationToken: ct));
 
-        var timeline = (await db.QueryAsync<CustomerTimelineEntry>(new CommandDefinition(
+        var timeline = await db.QueryRecordsAsync<CustomerTimelineEntry>(new CommandDefinition(
             """
             SELECT id AS Id, entity_type AS EntityType, action AS Action,
                    entity_id AS EntityId, actor_id AS ActorId, occurred_at AS OccurredAt
@@ -291,7 +291,7 @@ public sealed class PostgresWorkspaceStore(PostgresConnectionFactory factory) : 
             LIMIT 100;
             """,
             new { TenantId = tenantId, CustomerId = customerId },
-            cancellationToken: ct))).AsList();
+            cancellationToken: ct));
 
         return new Customer360View(
             customer,
@@ -372,7 +372,7 @@ public sealed class PostgresWorkspaceStore(PostgresConnectionFactory factory) : 
             LIMIT @Limit;
             """;
 
-        var results = await db.QueryAsync<SearchHit>(new CommandDefinition(
+        var results = await db.QueryRecordsAsync<SearchHit>(new CommandDefinition(
             sql,
             new { TenantId = tenantId, Pattern = pattern, Limit = limit },
             cancellationToken: ct));
@@ -416,7 +416,7 @@ public sealed class PostgresWorkspaceStore(PostgresConnectionFactory factory) : 
             new { TenantId = tenantId, UserId = userId, Limit = limit },
             cancellationToken: ct));
 
-        var notifications = (await grid.ReadAsync<InboxItem>()).AsList();
+        var notifications = await grid.ReadRecordsAsync<InboxItem>();
         var unreadCount = await grid.ReadSingleAsync<int>();
         return new NotificationFeed(notifications, unreadCount);
     }

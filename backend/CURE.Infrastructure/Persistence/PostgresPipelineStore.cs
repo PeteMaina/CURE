@@ -99,10 +99,10 @@ public sealed class PostgresPipelineStore(PostgresConnectionFactory connectionFa
             ORDER BY changed_at ASC;
             """;
 
-        var rows = await connection.QueryAsync<OpportunityStageHistoryDto>(
+        var rows = await connection.QueryRecordsAsync<OpportunityStageHistoryDto>(
             new CommandDefinition(sql, new { TenantId = tenantId, OpportunityId = opportunityId }, cancellationToken: ct));
 
-        return rows.ToList();
+        return rows;
     }
 
     public async Task<OpportunityDto> TransitionStageAsync(
@@ -136,7 +136,7 @@ public sealed class PostgresPipelineStore(PostgresConnectionFactory connectionFa
             FOR UPDATE;
             """;
 
-        var opp = await connection.QuerySingleOrDefaultAsync<OpportunityRecord>(
+        var opp = await connection.QueryRecordSingleOrDefaultAsync<OpportunityRecord>(
             new CommandDefinition(selectSql, new { TenantId = tenantId, Id = opportunityId }, transaction: transaction, cancellationToken: ct));
 
         if (opp is null)
@@ -197,7 +197,7 @@ public sealed class PostgresPipelineStore(PostgresConnectionFactory connectionFa
                 version AS Version;
             """;
 
-        var updated = await connection.QuerySingleOrDefaultAsync<OpportunityDto>(
+        var updated = await connection.QueryRecordSingleOrDefaultAsync<OpportunityDto>(
             new CommandDefinition(
                 updateSql,
                 new
@@ -313,7 +313,7 @@ public sealed class PostgresPipelineStore(PostgresConnectionFactory connectionFa
             FOR UPDATE;
             """;
 
-        var lead = await connection.QuerySingleOrDefaultAsync<LeadRecord>(
+        var lead = await connection.QueryRecordSingleOrDefaultAsync<LeadRecord>(
             new CommandDefinition(selectLeadSql, new { TenantId = tenantId, Id = leadId }, transaction: transaction, cancellationToken: ct));
 
         if (lead is null)

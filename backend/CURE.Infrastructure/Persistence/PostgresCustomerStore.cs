@@ -37,7 +37,7 @@ public sealed class PostgresCustomerStore(PostgresConnectionFactory connectionFa
             Offset = offset,
             query.PageSize
         }, cancellationToken: cancellationToken));
-        var rows = (await grid.ReadAsync<CustomerListItem>()).AsList();
+        var rows = await grid.ReadRecordsAsync<CustomerListItem>();
         var total = await grid.ReadSingleAsync<int>();
         return new CustomerPage(rows, query.Page, query.PageSize, total);
     }
@@ -50,7 +50,7 @@ public sealed class PostgresCustomerStore(PostgresConnectionFactory connectionFa
                    phone AS Phone, owner_id AS OwnerId, created_at AS CreatedAt, updated_at AS UpdatedAt, version AS Version
             FROM customers WHERE tenant_id = @TenantId AND id = @CustomerId;
             """;
-        return await connection.QuerySingleOrDefaultAsync<CustomerDetail>(new CommandDefinition(sql, new { TenantId = tenantId, CustomerId = customerId }, cancellationToken: cancellationToken));
+        return await connection.QueryRecordSingleOrDefaultAsync<CustomerDetail>(new CommandDefinition(sql, new { TenantId = tenantId, CustomerId = customerId }, cancellationToken: cancellationToken));
     }
 
     public async Task<CustomerDetail?> FindDuplicateAsync(Guid tenantId, string? normalizedEmail, string? normalizedPhone, string normalizedName, CancellationToken cancellationToken)
@@ -63,7 +63,7 @@ public sealed class PostgresCustomerStore(PostgresConnectionFactory connectionFa
             WHERE tenant_id = @TenantId AND (normalized_name = @NormalizedName OR (@NormalizedEmail IS NOT NULL AND normalized_email = @NormalizedEmail) OR (@NormalizedPhone IS NOT NULL AND normalized_phone = @NormalizedPhone))
             LIMIT 1;
             """;
-        return await connection.QuerySingleOrDefaultAsync<CustomerDetail>(new CommandDefinition(sql, new { TenantId = tenantId, NormalizedName = normalizedName, NormalizedEmail = normalizedEmail, NormalizedPhone = normalizedPhone }, cancellationToken: cancellationToken));
+        return await connection.QueryRecordSingleOrDefaultAsync<CustomerDetail>(new CommandDefinition(sql, new { TenantId = tenantId, NormalizedName = normalizedName, NormalizedEmail = normalizedEmail, NormalizedPhone = normalizedPhone }, cancellationToken: cancellationToken));
     }
 
     public async Task<CustomerDetail> CreateAsync(Guid tenantId, Guid actorId, string requestId, CreateCustomerCommand command, CancellationToken cancellationToken)
@@ -76,7 +76,8 @@ public sealed class PostgresCustomerStore(PostgresConnectionFactory connectionFa
             """;
         var id = Guid.CreateVersion7();
         await connection.ExecuteAsync(new CommandDefinition(sql, new { Id = id, TenantId = tenantId, Name = command.Name.Trim(), NormalizedName = command.Name.Trim().ToLowerInvariant(), Type = command.Type, command.Industry, command.Email, NormalizedEmail = command.Email?.Trim().ToLowerInvariant(), command.Phone, NormalizedPhone = command.Phone is null ? null : new string(command.Phone.Where(char.IsAsciiDigit).ToArray()), command.OwnerId }, transaction, cancellationToken: cancellationToken));
-        var created = await QueryDetailAsync(connection, transaction, tenantId, id, cancellationToken);
+        var created = await QueryDetailAsync(connection, transaction, tenantId, id, cancellationToken)
+            ?? throw new InvalidOperationException("The created customer could not be loaded from the database.");
         await WriteAuditAsync(connection, transaction, tenantId, actorId, requestId, "CUSTOMER_CREATED", id, null, created, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return created;
@@ -142,7 +143,7 @@ public sealed class PostgresCustomerStore(PostgresConnectionFactory connectionFa
                    phone AS Phone, owner_id AS OwnerId, created_at AS CreatedAt, updated_at AS UpdatedAt, version AS Version
             FROM customers WHERE tenant_id = @TenantId AND id = @CustomerId
             """ + (forUpdate ? " FOR UPDATE;" : ";");
-        return await connection.QuerySingleOrDefaultAsync<CustomerDetail>(new CommandDefinition(
+        return await connection.QueryRecordSingleOrDefaultAsync<CustomerDetail>(new CommandDefinition(
             sql, new { TenantId = tenantId, CustomerId = customerId }, transaction, cancellationToken: cancellationToken));
     }
 
@@ -161,4 +162,5 @@ public sealed class PostgresCustomerStore(PostgresConnectionFactory connectionFa
         const string sql = "INSERT INTO audit_events (id, tenant_id, actor_id, action, entity_type, entity_id, request_id, before_state, after_state) VALUES (@Id, @TenantId, @ActorId, @Action, 'CUSTOMER', @EntityId, @RequestId, CAST(@Before AS jsonb), CAST(@After AS jsonb));";
         await connection.ExecuteAsync(new CommandDefinition(sql, new { Id = Guid.CreateVersion7(), TenantId = tenantId, ActorId = actorId, Action = action, EntityId = entityId, RequestId = requestId, Before = before is null ? null : JsonSerializer.Serialize(before), After = after is null ? null : JsonSerializer.Serialize(after) }, transaction, cancellationToken: cancellationToken));
     }
+
 }
