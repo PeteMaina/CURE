@@ -94,7 +94,7 @@ try {
     $env:ASPNETCORE_ENVIRONMENT = "Development"
     $env:DOTNET_ENVIRONMENT = "Development"
     if ([string]::IsNullOrWhiteSpace($env:ASPNETCORE_URLS)) {
-        $env:ASPNETCORE_URLS = "http://localhost:8080"
+        $env:ASPNETCORE_URLS = "http://localhost:5181"
     }
 
     $apiProcess = Start-Process -FilePath $dotnetCommand.Source `
@@ -105,7 +105,7 @@ try {
         -WorkingDirectory $repositoryRoot -PassThru
 
     Write-Host "CURE API and worker started locally in separate windows (processes $($apiProcess.Id), $($workerProcess.Id))."
-    Write-Host "API: http://localhost:8080"
+    Write-Host "API: http://localhost:5181"
     Write-Host "No database migrations or seeds were run."
 }
 finally {

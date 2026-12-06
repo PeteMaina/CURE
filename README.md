@@ -24,14 +24,20 @@ CURE is The World Class CRM: a customer relationship and revenue intelligence pl
 
 ### Local backend without Docker
 
-Apply the required schema changes to your local PostgreSQL database separately, then configure the restricted runtime connection and run the backend from `backend`:
+PostgreSQL must be running, `cure_db` must exist, and its schema scripts must already be applied. Configure local settings once using the API project's user-secrets store:
 
 ```powershell
-$env:Database__ConnectionString = "Host=localhost;Port=5432;Database=cure;Username=<runtime-user>;Password=<runtime-password>"
-.\run-local.ps1
+dotnet user-secrets set "Database:ConnectionString" "Host=localhost;Port=5432;Database=cure_db;Username=<runtime-user>;Password=<runtime-password>" --project .\CURE.Api\CURE.Api.csproj
+dotnet user-secrets set "Authentication:SigningKey" "<random-local-development-key>" --project .\CURE.Api\CURE.Api.csproj
 ```
 
-The script builds and starts the API and Worker. It may start the installed PostgreSQL Windows service, but it does not create a database, apply migrations, seed data, or provision roles. Use `-PostgresServiceName` if more than one PostgreSQL service is installed. Apply development seed data separately through Evolution when needed. The current backend code does not connect to Redis.
+Then open a terminal in `backend` and run the API and Worker together:
+
+```powershell
+dotnet run
+```
+
+The backend root project builds and starts both services; press Ctrl+C to stop them. It does not start PostgreSQL, create `cure_db`, apply migrations, seed data, or provision roles. Use a restricted runtime database role, not the database owner or superuser. The current backend code does not connect to Redis.
 
 ### Docker database option
 
@@ -41,38 +47,13 @@ From the repository root, start PostgreSQL and Redis:
 docker compose up -d postgres redis
 ```
 
-Apply database changes explicitly before starting either backend process. You can run the ordered SQL files from `CURE.Evolution/evolution` using your PostgreSQL client, or use the standalone Evolution migrator. The migrator is a separate tool and is never invoked by the backend launcher:
+Apply the ordered SQL folders from the independent `CURE.Evolution` repository with your PostgreSQL client. From the `backend` directory, start the API and Worker together with:
 
 ```powershell
-$env:CURE_MIGRATION_CONNECTION_STRING = "Host=localhost;Port=5432;Database=cure;Username=<migration-user>;Password=<migration-password>"
-$env:CURE_RUNTIME_ROLE_NAME = "cure_app"
-$env:CURE_RUNTIME_ROLE_PASSWORD = "<runtime-role-password>"
-$evolutionRoot = $env:CURE_EVOLUTION_ROOT
-if ([string]::IsNullOrWhiteSpace($evolutionRoot)) { $evolutionRoot = "C:\path\to\CURE.Evolution" }
-dotnet run --project (Join-Path $evolutionRoot "tools\Cure.DbMigrator") -- migrate --evolution-root $evolutionRoot
+dotnet run
 ```
 
-For a new local database, load the development tenant and administrator as a separate, opt-in step:
-
-```powershell
-$env:CURE_ALLOW_DEVELOPMENT_SEED = "true"
-dotnet run --project (Join-Path $evolutionRoot "tools\Cure.DbMigrator") -- seed-dev --evolution-root $evolutionRoot
-```
-
-In a second terminal, start the API:
-
-```powershell
-$env:ASPNETCORE_ENVIRONMENT = "Development"
-$env:Database__ConnectionString = "Host=localhost;Port=5432;Database=cure;Username=<runtime-user>;Password=<runtime-password>"
-dotnet run --project backend/CURE.Api
-```
-
-In a third terminal, start the worker:
-
-```powershell
-$env:DOTNET_ENVIRONMENT = "Development"
-dotnet run --project backend/CURE.Worker
-```
+The backend root project builds both services and stops them together on Ctrl+C. It does not create the database or apply migrations.
 
 In a fourth terminal, start the frontend:
 
@@ -82,7 +63,7 @@ npm install
 npm start
 ```
 
-Open `http://localhost:3000`. The frontend proxies `/api` to `http://localhost:8080` by default. Override it with:
+Open `http://localhost:3000`. The frontend proxies `/api` to `http://localhost:5181` by default. Override it with:
 
 ```powershell
 $env:CURE_API_PROXY = "http://localhost:5000"
@@ -91,7 +72,7 @@ npm start
 
 The development API uses the seeded tenant and administrator context. The development password is `cure-development-only`; override it with `Authentication__DevelopmentPassword` or `CURE_DEV_PASSWORD` through your local environment. Never use development credentials outside local development.
 
-The API uses the restricted `Database:ConnectionString`; it never creates schema objects, runs migrations, or manages roles. It expects the database to already match the backend code. The current Worker heartbeat does not connect to the database. Evolution owns ordered schema changes and runtime grants. The Evolution runner can adopt the existing integer migration history when upgrading a database initialized by the previous startup initializer. Do not delete a local database volume to upgrade it.
+The API uses the restricted `Database:ConnectionString`; it never creates schema objects, runs migrations, or manages roles. It expects the database to already match the backend code. The current Worker heartbeat does not connect to the database. Provision the restricted runtime role and its grants separately; the SQL evolution history does not create database roles.
 
 The API requires `Authentication__Authority`, `Authentication__Audience`, and `Database__ConnectionString` for a non-superuser, non-owner runtime role. The Worker does not currently require a database connection. The deployment migration job separately receives `CURE_MIGRATION_CONNECTION_STRING`, `CURE_RUNTIME_ROLE_NAME`, and (when role provisioning is part of deployment) `CURE_RUNTIME_ROLE_PASSWORD`; keep these credentials out of API and worker configuration. Run the migration job before deploying backend code that depends on a new schema. Configure the OIDC provider to issue CURE tokens with UUID `tenant_id` and `user_id` claims plus an approved `role` claim. No signing-key, issuer, or audience fallback is enabled in Production. Frontend public OIDC settings are `CURE_OIDC_AUTHORITY`, `CURE_OIDC_CLIENT_ID`, and optionally `CURE_OIDC_SCOPE`; use Authorization Code with PKCE and configure the registered callback as `/auth/callback`.
 
