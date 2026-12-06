@@ -153,7 +153,7 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 {
     Predicate = check => check.Tags.Contains("ready"),
 }).AllowAnonymous();
-app.MapGet("/", () => Results.Ok(new { service = "CURE.Api", status = "running" }));
+app.MapGet("/", () => Results.Ok(new { service = "CURE.Api", status = "running" })).AllowAnonymous();
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
@@ -349,9 +349,9 @@ public sealed class PostgresReadinessCheck(
 
             return HealthCheckResult.Healthy("PostgreSQL is reachable.");
         }
-        catch (Npgsql.NpgsqlException)
+        catch (Npgsql.NpgsqlException exception)
         {
-            return HealthCheckResult.Unhealthy("PostgreSQL is unavailable.");
+            return HealthCheckResult.Unhealthy("PostgreSQL is unavailable.", exception);
         }
     }
 }
