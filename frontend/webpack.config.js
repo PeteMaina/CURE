@@ -158,7 +158,7 @@ module.exports = (env, argv) => {
       proxy: [
         {
           context: ['/api'],
-          target: process.env.CURE_API_PROXY || 'http://localhost:8080',
+          target: process.env.CURE_API_PROXY || 'http://localhost:5181',
           changeOrigin: true,
         },
       ],

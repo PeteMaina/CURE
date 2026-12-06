@@ -87,13 +87,13 @@ export default function PipelineBoardPage() {
 
   const oppsQuery = useQuery({
     queryKey: ['opportunities'],
-    queryFn: () => coreApi.list('opportunities', 'limit=200'),
+    queryFn: () => coreApi.list('opportunities', 'pageSize=100'),
     staleTime: 10_000,
   });
 
   const leadsQuery = useQuery({
     queryKey: ['leads'],
-    queryFn: () => coreApi.list('leads', 'limit=50'),
+    queryFn: () => coreApi.list('leads', 'pageSize=50'),
     staleTime: 10_000,
   });
 
