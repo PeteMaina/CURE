@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AddOutlined,
@@ -8,7 +8,7 @@ import {
   SearchOutlined,
 } from "@mui/icons-material";
 import { useSearchParams } from "react-router-dom";
-import { coreApi } from "../../services/api";
+import { activityApi, coreApi } from "../../services/api";
 import { useSession } from "../../app/SessionContext";
 import useDialogFocus from "../../hooks/useDialogFocus";
 
@@ -107,7 +107,7 @@ const resources = {
     policy: "ActivityWrite",
     eyebrow: "Customer activity",
     fields: [
-      ["type", "Type", "text", true],
+      ["type", "Type", "select", true],
       ["subject", "Subject", "text", true],
       ["description", "Description", "text"],
       ["scheduledAt", "Scheduled at", "datetime-local"],
@@ -119,7 +119,8 @@ const resources = {
       ["status", "Status"],
       ["scheduledAt", "Scheduled"],
     ],
-    initial: { type: "TASK", subject: "", description: "", scheduledAt: "", customerId: "" },
+    initial: { type: "Task", subject: "", description: "", scheduledAt: "", customerId: "" },
+    options: { type: ["Call", "Email", "Meeting", "Note", "Task", "Demo", "LinkedInMessage", "SmsMessage"] },
   },
   cases: {
     title: "Cases",
@@ -201,6 +202,15 @@ export default function CoreResourcePage({ resource }) {
           requestPayload.scheduledAt = null;
         }
       }
+      if (resource === "activities") {
+        return activityApi.log({
+          type: requestPayload.type,
+          subject: requestPayload.subject,
+          notes: requestPayload.description || undefined,
+          scheduledAt: requestPayload.scheduledAt || undefined,
+          linkedCustomerId: requestPayload.customerId || undefined,
+        }, requestPayload.idempotencyKey);
+      }
       return id
         ? coreApi.update(
             resource,
@@ -233,7 +243,7 @@ export default function CoreResourcePage({ resource }) {
           className="button button-primary"
           onClick={() => setEditing({ ...config.initial })}
         >
-          <AddOutlined /> Create {config.title.slice(0, -1)}
+          <AddOutlined /> {resource === "activities" ? "Log activity" : `Create ${config.title.slice(0, -1)}`}
         </button>}
       </div>
       <div className="toolbar">
@@ -293,14 +303,14 @@ export default function CoreResourcePage({ resource }) {
                     </td>
                   ))}
                   <td>
-                    {canWrite && <button
+                    {canWrite && resource !== "activities" && <button
                       className="icon-button"
                       onClick={() => setEditing({ ...row })}
                       aria-label={`Edit ${config.title.slice(0, -1)}`}
                     >
                       <EditOutlined />
                     </button>}
-                    {canWrite && <button
+                    {canWrite && resource !== "activities" && <button
                       className="icon-button danger-icon"
                       onClick={() =>
                         window.confirm(
@@ -347,13 +357,14 @@ export default function CoreResourcePage({ resource }) {
             className="button button-primary"
             onClick={() => setEditing({ ...config.initial })}
           >
-            <AddOutlined /> Create record
+            <AddOutlined /> {resource === "activities" ? "Log activity" : "Create record"}
           </button>}
         </div>
       )}
       {editing && canWrite && (
         <ResourceForm
           config={config}
+          resource={resource}
           value={editing}
           onClose={() => setEditing(null)}
           onSubmit={(payload) =>
@@ -373,6 +384,7 @@ export default function CoreResourcePage({ resource }) {
 
 function ResourceForm({
   config,
+  resource,
   value,
   onClose,
   onSubmit,
@@ -380,13 +392,15 @@ function ResourceForm({
   error,
 }) {
   const dialogRef = useDialogFocus(true, onClose);
+  const idempotencyKey = useRef(null);
   const [form, setForm] = useState(() => ({
     ...value,
     ...(value.scheduledAt
       ? { scheduledAt: toLocalDateTimeInput(value.scheduledAt) }
       : {}),
   }));
-  const update = (event) =>
+  const update = (event) => {
+    if (resource === "activities") idempotencyKey.current = null;
     setForm((current) => ({
       ...current,
       [event.target.name]:
@@ -394,6 +408,7 @@ function ResourceForm({
           ? Number(event.target.value)
           : event.target.value,
     }));
+  };
   return (
     <div className="drawer-layer">
       <button
@@ -408,7 +423,7 @@ function ResourceForm({
             <h2 id="resource-form-title">
               {value.id
                 ? `Edit ${config.title.slice(0, -1)}`
-                : `Create ${config.title.slice(0, -1)}`}
+                : resource === "activities" ? "Log activity" : `Create ${config.title.slice(0, -1)}`}
             </h2>
           </div>
           <button className="icon-button" onClick={onClose} aria-label="Close">
@@ -419,7 +434,10 @@ function ResourceForm({
           className="record-form"
           onSubmit={(event) => {
             event.preventDefault();
-            onSubmit(form);
+            onSubmit({
+              ...form,
+              ...(resource === "activities" ? { idempotencyKey: idempotencyKey.current ??= crypto.randomUUID() } : {}),
+            });
           }}
         >
           {config.fields.map(([name, label, type, required]) => {
@@ -427,13 +445,19 @@ function ResourceForm({
               <label key={name}>
                 {label}
                 {required && <span aria-hidden="true">*</span>}
-                <input
-                  name={name}
-                  type={type}
-                  required={required}
-                  value={form[name] ?? ""}
-                  onChange={update}
-                />
+                {type === "select" ? (
+                  <select name={name} required={required} value={form[name] ?? ""} onChange={update}>
+                    {(config.options?.[name] || []).map((option) => <option key={option} value={option}>{option}</option>)}
+                  </select>
+                ) : (
+                  <input
+                    name={name}
+                    type={type}
+                    required={required}
+                    value={form[name] ?? ""}
+                    onChange={update}
+                  />
+                )}
               </label>
             );
 
