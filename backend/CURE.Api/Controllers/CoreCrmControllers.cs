@@ -60,9 +60,6 @@ public sealed class ActivitiesController(ICoreCrmService s, IRequestContextAcces
 {
     [HttpGet] public async Task<IActionResult> List(string? search, int page = 1, int pageSize = 25, CancellationToken ct = default) => Ok(Page(await s.ListActivitiesAsync(Tenant, new PageQuery(search, page, pageSize), ct)));
     [HttpGet("{id:guid}")] public async Task<IActionResult> Get(Guid id, CancellationToken ct) => Ok(new { data = await s.GetActivityAsync(Tenant, id, ct) });
-    [Authorize(Policy = "ActivityWrite"), HttpPost] public async Task<IActionResult> Create(ActivityCommand x, CancellationToken ct) { var v = await s.CreateActivityAsync(Tenant, Actor, RequestId, x, ct); return CreatedAtAction(nameof(Get), new { id = v.Id }, new { data = v }); }
-    [Authorize(Policy = "ActivityWrite"), HttpPatch("{id:guid}")] public async Task<IActionResult> Update(Guid id, ActivityCommand x, CancellationToken ct) => Ok(new { data = await s.UpdateActivityAsync(Tenant, Actor, RequestId, id, x with { ExpectedVersion = Version(x.ExpectedVersion) }, ct) });
-    [Authorize(Policy = "ActivityWrite"), HttpDelete("{id:guid}")] public Task<IActionResult> Delete(Guid id, CancellationToken ct) => DeleteResource("activities", id, ct);
 }
 
 [ApiController, Authorize, Route("cases")]

@@ -16,8 +16,6 @@ public sealed record OpportunityDto(Guid Id, string OpportunityNumber, string Na
 public sealed record OpportunityCommand(string Name, Guid? CustomerId, string Stage, decimal Amount, string Currency, int Probability, DateOnly? ExpectedCloseDate, Guid? OwnerId, int? ExpectedVersion = null);
 
 public sealed record ActivityDto(Guid Id, string Type, string Subject, string? Description, Guid? CustomerId, Guid? OwnerId, DateTimeOffset? ScheduledAt, string Status, DateTimeOffset UpdatedAt, int Version);
-public sealed record ActivityCommand(string Type, string Subject, string? Description, Guid? CustomerId, Guid? OwnerId, DateTimeOffset? ScheduledAt, string Status = "PLANNED", int? ExpectedVersion = null);
-
 public sealed record CaseDto(Guid Id, string CaseNumber, Guid? CustomerId, string Subject, string? Description, string Priority, string Status, Guid? OwnerId, DateTimeOffset UpdatedAt, int Version);
 public sealed record CaseCommand(Guid? CustomerId, string Subject, string? Description, string Priority = "NORMAL", string Status = "OPEN", Guid? OwnerId = null, int? ExpectedVersion = null);
 
@@ -44,8 +42,6 @@ public interface ICoreCrmService
     Task<OpportunityDto> UpdateOpportunityAsync(Guid tenantId, Guid actorId, string requestId, Guid id, OpportunityCommand command, CancellationToken ct);
     Task<PageResult<ActivityDto>> ListActivitiesAsync(Guid tenantId, PageQuery query, CancellationToken ct);
     Task<ActivityDto> GetActivityAsync(Guid tenantId, Guid id, CancellationToken ct);
-    Task<ActivityDto> CreateActivityAsync(Guid tenantId, Guid actorId, string requestId, ActivityCommand command, CancellationToken ct);
-    Task<ActivityDto> UpdateActivityAsync(Guid tenantId, Guid actorId, string requestId, Guid id, ActivityCommand command, CancellationToken ct);
     Task<PageResult<CaseDto>> ListCasesAsync(Guid tenantId, PageQuery query, CancellationToken ct);
     Task<CaseDto> GetCaseAsync(Guid tenantId, Guid id, CancellationToken ct);
     Task<CaseDto> CreateCaseAsync(Guid tenantId, Guid actorId, string requestId, CaseCommand command, CancellationToken ct);
